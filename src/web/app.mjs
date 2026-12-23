@@ -238,15 +238,18 @@ if (mode === "word") {
       let results;
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id, allFrames: true },
-          func: selectedText, args: [ui.draft.maxLength]
+        const readSelection = target => chrome.scripting.executeScript({
+          target: { tabId: tab.id, ...target }, func: selectedText, args: [ui.draft.maxLength]
         });
+        results = await readSelection({});
+        if (!results.some(entry => entry.result?.trim())) {
+          results = await readSelection({ allFrames: true }).catch(() => results);
+        }
       } catch {
         throw new Error("This page restricts extension access. Copy the text and paste it here.");
       }
       const selected = results.map(entry => entry.result).find(value => value?.trim());
-      if (!selected) throw new Error("Select text on the page first, or paste the text here.");
+      if (!selected) throw new Error("Select text on the page first. If it is inside a restricted editor, copy and paste it here.");
       const paragraphs = paragraphsFromText(selected);
       ui.draft.value = selected;
       updateReport({ paragraphs }, "text");

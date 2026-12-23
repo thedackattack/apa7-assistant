@@ -20,7 +20,13 @@ Download **apa7-word-manifest.xml** from the latest release. The manifest instal
 - **Mac desktop.** Copy the manifest to **~/Library/Containers/com.microsoft.Word/Data/Documents/wef**, creating the folder if needed. Restart Word, open a document, then choose **Home → Add-ins → APA 7 Assistant**. Remove the manifest and restart Word to uninstall. [Microsoft’s Mac instructions](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac)
 - **Word for the web.** Open a document and choose **Home → Add-ins → More Add-ins → My Add-ins → Upload My Add-in**, then select the manifest. The upload command depends on your account and organization. [Microsoft’s web instructions](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-office-add-ins-for-testing)
 
-Open a document and find **APA 7 Assistant** on the **Home** ribbon or under **Add-ins**. Choose **Check Word document**. You can select a flagged paragraph or apply one of two formatting fixes: center and bold the reference heading, or apply a hanging indent to a reference entry. Word’s **Undo** can reverse a change.
+On Windows, you can also sideload the downloaded manifest with Microsoft’s development CLI. With Node.js installed, run the following command in the folder containing the manifest.
+
+~~~sh
+npx --yes office-addin-dev-settings@4.0.1 sideload apa7-word-manifest.xml desktop --app word
+~~~
+
+Open a document and find **APA 7 Assistant** on the **Home** ribbon or under **Add-ins**. Choose **Check Word document**. You can select a flagged paragraph, center and bold the reference heading, or apply a hanging indent to a reference entry. Word’s **Undo** can reverse a change.
 
 For a first check, open **apa7-practice.docx** from the release. It contains a narrow margin, incorrect spacing, a plain reference heading, missing hanging indents, an older DOI format, and a citation/reference year mismatch. If Word provides only a body snapshot, the report prompts you to verify page margins manually.
 
@@ -38,7 +44,7 @@ npm run build
 
 - Load **dist/chromium** as an unpacked extension.
 - Run **npm run serve -- --demo** to try the web checker at **http://localhost:3001/demo/**.
-- For a locally hosted Word task pane, run **npm run word:cert** to install and trust Microsoft’s localhost development certificate. Run **npm run serve** and leave it running. Use **dist/word-local/manifest.xml** with the Word sideload instructions above. Remove the previous installation before switching manifest URLs. Word loads its Office runtime from Microsoft’s CDN. [Microsoft’s Word add-in testing guide](https://learn.microsoft.com/en-us/office/dev/add-ins/quickstarts/word-quickstart-yo)
+- For a locally hosted Word task pane, run **npm run word:cert** to install and trust Microsoft’s localhost development certificate. Run **npm run serve** and leave it running. Use **dist/word-local/manifest.xml** with the Word sideload instructions above. Remove the previous installation before switching manifest URLs. For the CLI, use **npx --yes office-addin-dev-settings@4.0.1 unregister apa7-word-manifest.xml** with the manifest you had registered. Word loads its Office runtime from Microsoft’s CDN. [Microsoft’s Word add-in testing guide](https://learn.microsoft.com/en-us/office/dev/add-ins/quickstarts/word-quickstart-yo)
 - Run **npm run word:manifest** to validate the built Word manifest with Microsoft’s validator.
 
 The checker uses document text and formatting in memory. The browser extension uses temporary access to the current tab to import selected text. The Word add-in uses read/write permission to read the active document and apply requested formatting edits. The project has no document upload endpoint, analytics, or account system.
