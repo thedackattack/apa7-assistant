@@ -1,10 +1,14 @@
-import { analyze, applyTextFixes, fixLabels, insertTextReference, paragraphsFromText, planReferenceSort, sortTextReferences } from "../core/apa.mjs";
+import { analyze, applyTextFixes, checkerVersion, fixLabels, insertTextReference, paragraphsFromText, planReferenceSort, sortTextReferences } from "../core/apa.mjs";
 import { addDocxReference, applyDocxFixes, maxDocxBytes, parseDocx, sortDocxReferences } from "../core/ooxml.mjs";
 import { formatReference } from "../core/references.mjs";
 import { addWordReference, applyWordFixes, canApplyWordFix, readWordDocument, selectWordParagraph, sortWordReferences } from "./word.mjs";
 
 const mode = document.body.dataset.mode;
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), element => [element.id, element]));
+const footer = document.querySelector("footer");
+const versionLabel = element("span", "Version " + checkerVersion);
+versionLabel.id = "checker-version";
+footer.insertBefore(versionLabel, footer.querySelector("a"));
 const practice = [
   "Study habits and attention",
   "Rivera (2022) described a connection between regular practice and attention.",
@@ -478,7 +482,7 @@ ui.copy.addEventListener("click", () => work(async () => {
   const lines = pendingFindings.map(item =>
     [item.title + (item.label ? " (" + item.label + ")" : ""), item.guidance, item.excerpt, item.source].filter(Boolean).join("\n")
   );
-  await navigator.clipboard.writeText(["APA 7 Assistant", ui.scope.textContent, ...lines, "Manual checklist",
+  await navigator.clipboard.writeText(["APA 7 Assistant v" + checkerVersion, ui.scope.textContent, ...lines, "Manual checklist",
     ...Array.from(ui.checklist.children, item => "• " + item.textContent)].join("\n\n"));
   setStatus("Report copied.");
 }));

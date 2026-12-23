@@ -1,3 +1,5 @@
+export const checkerVersion = "__APP_VERSION__";
+
 const style = "https://apastyle.apa.org/style-grammar-guidelines";
 const sources = {
   paper: style + "/paper-format",

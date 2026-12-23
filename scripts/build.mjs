@@ -6,6 +6,8 @@ import { practiceDocx } from "./practice.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "dist");
+const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+const assetVersion = "?v=" + encodeURIComponent(version);
 const hosted = "https://thedackattack.github.io/apa7-assistant";
 const office = '<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>';
 const html = await readFile(join(root, "src/web/index.html"), "utf8");
@@ -21,14 +23,24 @@ async function copyWeb(web, mode) {
   const core = join(web, "../core");
   await cp(join(root, "src/web"), web, { recursive: true });
   await cp(join(root, "src/core"), core, { recursive: true });
-  const ooxml = join(core, "ooxml.mjs");
-  const source = await readFile(ooxml, "utf8");
-  await writeFile(ooxml, source.replace('from "fflate"', 'from "./vendor/fflate.mjs"'));
+  // Give each release its own module URLs so Word loads a matching set of checker files.
+  for (const [sourceFolder, targetFolder] of [["src/web", web], ["src/core", core]]) {
+    const modules = (await readdir(join(root, sourceFolder))).filter(file => file.endsWith(".mjs"));
+    for (const file of modules) {
+      const source = await readFile(join(root, sourceFolder, file), "utf8");
+      const versioned = source.replaceAll("__APP_VERSION__", version)
+        .replace('from "fflate"', 'from "./vendor/fflate.mjs"')
+        .replace(/(from "\.{1,2}\/[^"\r\n]+\.mjs)"/gu, "$1" + assetVersion + '"');
+      await writeFile(join(targetFolder, file), versioned);
+    }
+  }
   const vendor = join(core, "vendor");
   await mkdir(vendor, { recursive: true });
   await cp(join(root, "node_modules/fflate/esm/browser.js"), join(vendor, "fflate.mjs"));
   await cp(join(root, "node_modules/fflate/LICENSE"), join(vendor, "LICENSE"));
-  await writeFile(join(web, "index.html"), html.replace("__MODE__", mode).replace("__OFFICE_SCRIPT__", mode === "word" ? office : ""));
+  await writeFile(join(web, "index.html"), html.replace("__MODE__", mode)
+    .replace("__OFFICE_SCRIPT__", mode === "word" ? office : "")
+    .replace("./app.mjs", "./app.mjs" + assetVersion));
 }
 
 async function zipDirectory(folder, prefix = "") {
@@ -46,7 +58,8 @@ const chromium = join(output, "chromium");
 const site = join(output, "site");
 const local = join(output, "word-local");
 await copyWeb(join(chromium, "web"), "extension");
-await cp(join(root, "src/chromium/manifest.json"), join(chromium, "manifest.json"));
+const chromiumManifest = await readFile(join(root, "src/chromium/manifest.json"), "utf8");
+await writeFile(join(chromium, "manifest.json"), chromiumManifest.replace("__APP_VERSION__", version));
 await copyWeb(join(site, "demo"), "demo");
 await copyWeb(join(site, "word"), "word");
 await copyWeb(join(local, "word"), "word");
