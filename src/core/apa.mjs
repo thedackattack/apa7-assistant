@@ -1,0 +1,212 @@
+const style = "https://apastyle.apa.org/style-grammar-guidelines";
+const sources = {
+  paper: style + "/paper-format",
+  references: style + "/paper-format/reference-list",
+  citations: style + "/citations/basic-principles",
+  doi: style + "/references/dois-urls"
+};
+const referenceLabels = /^(reference|references|works cited|bibliography|reference list)[.:]?$/iu;
+const endOfReferences = /^(appendix(?: [a-z])?|table \d+|figure \d+|footnotes)$/iu;
+const year = "(?:[12]\\d{3}[a-z]?|n\\.d\\.(?:-[a-z])?|in press)";
+const surname = "(?:(?:da|de|del|di|du|la|van|von|der) )*\\p{Lu}[\\p{L}\\p{M}'’.-]*";
+const narrative = new RegExp(
+  "(?<![\\p{L}\\p{M}\\p{N}])(" + surname + "(?: et al\\.| (?:and|&) " + surname + ")?)\\s+\\((" + year + ")(?:,\\s*[^()]*)?\\)", "gu"
+);
+const parenthetical = new RegExp("^(.+?)\\s*,\\s*(" + year + ")(?=\\s*(?:,|$))", "iu");
+const datedEntry = new RegExp("^(.+?)\\s+\\((" + year + ")(?:,\\s*[^()]*)?\\)\\.\\s+\\S", "iu");
+
+export const textLimit = 500_000;
+
+export function paragraphsFromText(text) {
+  if (text.length > textLimit) throw new Error("Use up to 500,000 characters of plain text.");
+  return text.split(/\r\n?|\n/u).map((line, index) => ({ text: line, label: "Line " + (index + 1) }));
+}
+
+function normalizeAuthor(author) {
+  return author.normalize("NFKD").replace(/\p{M}/gu, "").replace(/['’]/gu, "")
+    .replace(/^[\s“”"]+|[\s“”".]+$/gu, "").replace(/\s+/gu, " ").toLowerCase();
+}
+
+function makeKey(author, date) {
+  return normalizeAuthor(author) + "|" + date.toLowerCase();
+}
+
+function citationKeys(authors, date) {
+  const withoutEtAl = authors.replace(/\s+et al\.?$/iu, "");
+  const first = withoutEtAl.split(/\s+(?:&|and)\s+/iu)[0];
+  const group = first.match(/^(.+?)\s+\[([^\]]+)\]$/u);
+  return [...new Set((group ? group.slice(1) : [first, withoutEtAl]).map(name => makeKey(name, date)))];
+}
+
+function findCitations(paragraph) {
+  const citations = [];
+  for (const match of paragraph.text.matchAll(/\(([^()]+)\)/gu)) {
+    for (const part of match[1].split(/;\s*/u)) {
+      if (/\bpersonal communication\b/iu.test(part)) continue;
+      const parsed = part.trim().replace(/^(?:e\.g\.,|see also|see)\s+/iu, "").match(parenthetical);
+      if (!parsed || !/^[\p{Lu}\p{N}“"]/u.test(parsed[1]) || parsed[1].includes(",")) continue;
+      citations.push({
+        keys: citationKeys(parsed[1], parsed[2]), excerpt: part.trim(),
+        connector: /\s+and\s+/iu.test(parsed[1]), paragraph, kind: "parenthetical"
+      });
+    }
+  }
+  for (const match of paragraph.text.matchAll(narrative)) {
+    const authors = match[1];
+    if (/^(?:In|By|Since|Until|During|From|Between|Figure|Table|Appendix|Chapter|Study)$/u.test(authors)) continue;
+    if (/\bpersonal communication\b/iu.test(match[0])) continue;
+    citations.push({
+      keys: citationKeys(authors, match[2]), excerpt: match[0],
+      connector: /\s+&\s+/u.test(authors), paragraph, kind: "narrative"
+    });
+  }
+  return citations;
+}
+
+function finding(report, id, level, title, guidance, source, paragraph, fix, excerpt) {
+  report.findings.push({
+    id, level, title, guidance, source: sources[source],
+    label: paragraph?.label, paragraph: paragraph?.key, fix,
+    excerpt: (excerpt ?? paragraph?.text?.trim())?.slice(0, 230)
+  });
+}
+
+function inspectReferences(report, heading, entries, citations, excerptOnly) {
+  const parsed = [];
+  let previousAuthor;
+  for (const paragraph of entries) {
+    const text = paragraph.text.trim();
+    const entry = text.match(datedEntry);
+    if (entry) {
+      const author = entry[1].match(/^(.+?),\s+\p{Lu}\./u)?.[1] ?? entry[1];
+      const sortKey = normalizeAuthor(author);
+      if (previousAuthor && previousAuthor.localeCompare(sortKey, "en") > 0) {
+        finding(report, "reference-order", "review", "Review alphabetical order",
+          "Sort by the first author’s surname, group name, or the title of a work without an author.", "references", paragraph);
+      }
+      previousAuthor = sortKey;
+      parsed.push({ paragraph, key: makeKey(author, entry[2]) });
+    } else {
+      finding(report, "reference-date", "review", "Reference date or entry structure",
+        "Check the author, date, title, and source. APA uses (n.d.) when the date is unavailable.", "references", paragraph);
+    }
+
+    if (/(?:\bdoi:\s*10\.|\bhttps?:\/\/dx\.doi\.org\/|\bhttp:\/\/doi\.org\/|(?:^|\s)doi\.org\/10\.)/iu.test(text)) {
+      finding(report, "doi-format", "fix", "Use the current DOI link format",
+        "Format the DOI as https://doi.org/ followed by its identifier.", "doi", paragraph);
+    }
+    if (/https?:\/\/\S+\.$/iu.test(text)) {
+      finding(report, "link-period", "review", "Check the period after this link",
+        "Omit trailing punctuation after a DOI or URL unless it belongs to the identifier.", "doi", paragraph);
+    }
+
+    const format = paragraph.format;
+    if (format?.leftIndent !== undefined && format?.firstLineIndent !== undefined
+      && (format.leftIndent !== 720 || format.firstLineIndent !== -720)) {
+      finding(report, "hanging-indent", "fix", "Use a half-inch hanging indent",
+        "Keep the first line at the left margin and indent the following lines by 0.5 inches.",
+        "references", paragraph, "reference-indent");
+    }
+    if (format?.before > 0 || format?.after > 0) {
+      finding(report, "reference-spacing", "fix", "Remove extra space between references",
+        "Keep the list double-spaced with paragraph spacing before and after set to 0 pt.", "references", paragraph);
+    }
+  }
+
+  if (heading.format && ((heading.format.alignment && heading.format.alignment !== "center")
+    || heading.format.bold === false)) {
+    finding(report, "reference-heading-format", "fix", "Center and bold the reference heading",
+      "Apply centered alignment and bold to the reference heading.", "references", heading, "reference-heading");
+  }
+
+  report.referenceCount = entries.length;
+  if (excerptOnly || !parsed.length) return;
+  const referenceKeys = new Set(parsed.map(entry => entry.key));
+  const citationKeys = new Set(citations.flatMap(citation => citation.keys));
+  const unmatched = new Set();
+  for (const citation of citations) {
+    if (citation.keys.some(key => referenceKeys.has(key)) || unmatched.has(citation.keys[0])) continue;
+    unmatched.add(citation.keys[0]);
+    finding(report, "missing-reference", "review", "Possible missing reference",
+      "Check that the author and year match an entry. Abbreviations and unusual citation formats may need manual matching.",
+      "citations", citation.paragraph, undefined, citation.excerpt);
+  }
+  if (citations.length) {
+    for (const entry of parsed) {
+      if (citationKeys.has(entry.key)) continue;
+      finding(report, "uncited-reference", "review", "No matching citation detected",
+        "Look for a matching in-text citation or check whether an exception applies.", "references", entry.paragraph);
+    }
+  }
+}
+
+function inspectLayout(report, paragraphs, sections) {
+  sections.forEach((margins, index) => {
+    const incorrect = Object.entries(margins).filter(([, value]) => value !== 1440).map(([side]) => side);
+    if (incorrect.length) {
+      finding(report, "margins", "fix", "Set one-inch page margins",
+        "Check the " + incorrect.join(", ") + " margin settings in Word under Layout → Margins.",
+        "paper", { label: "Section " + (index + 1) });
+    }
+  });
+
+  for (const paragraph of paragraphs) {
+    const format = paragraph.format;
+    if (!format || paragraph.isDisplay || /^(?:table|figure) \d+(?:\s|$)/iu.test(paragraph.text.trim())) continue;
+    if (format.line !== undefined && (format.line !== 480 || format.lineRule !== "auto")) {
+      finding(report, "double-spacing", "fix", "Check double line spacing",
+        "Use Word’s 2.0 line spacing for ordinary text and references. Review any exceptions for display material.",
+        "paper", paragraph);
+    }
+    if (["both", "distribute", "justify"].includes(format.alignment)) {
+      finding(report, "alignment", "fix", "Use left alignment for body text",
+        "Set ordinary body text flush left with a ragged right margin.", "paper", paragraph);
+    }
+  }
+}
+
+export function analyze({ paragraphs, sections = [], formatted = false }, profile = "student") {
+  const excerptOnly = profile === "excerpt";
+  const content = paragraphs.filter(paragraph => paragraph.text.trim());
+  const report = { formatted, profile, paragraphCount: content.length, citationCount: 0, referenceCount: 0, findings: [] };
+  if (!content.length) return report;
+
+  const referenceIndex = content.findIndex(paragraph => referenceLabels.test(paragraph.text.trim()));
+  const body = referenceIndex === -1 ? content : content.slice(0, referenceIndex);
+  const citations = body.flatMap(findCitations);
+  report.citationCount = citations.length;
+
+  for (const citation of citations) {
+    if (!citation.connector) continue;
+    finding(report, "author-connector", "review", "Check the connector between authors",
+      citation.kind === "parenthetical"
+        ? "APA uses & between two authors inside parentheses."
+        : "APA uses “and” between two authors in narrative citations.",
+      "citations", citation.paragraph, undefined, citation.excerpt);
+  }
+
+  if (referenceIndex !== -1) {
+    const heading = content[referenceIndex];
+    const following = content.slice(referenceIndex + 1);
+    const nextSection = following.findIndex(paragraph => endOfReferences.test(paragraph.text.trim()));
+    const entries = nextSection === -1 ? following : following.slice(0, nextSection);
+    const label = heading.text.trim();
+    if (label !== "References" && !(label === "Reference" && entries.length === 1)) {
+      finding(report, "reference-heading", "fix", "Check the reference section label",
+        "Use “References” as the section heading. “Reference” is also acceptable for a single entry.",
+        "references", heading);
+    }
+    if (!entries.length && !excerptOnly) {
+      finding(report, "empty-reference-list", "review", "Reference section is empty",
+        "Add entries for the retrievable works you cite.", "references", heading);
+    }
+    inspectReferences(report, heading, entries, citations, excerptOnly);
+  } else if (citations.length && !excerptOnly) {
+    finding(report, "missing-reference-list", "review", "No reference list detected",
+      "A paper citing retrievable sources normally needs a reference list. If you are checking a fragment, choose Excerpt.",
+      "references");
+  }
+
+  if (formatted) inspectLayout(report, content, excerptOnly ? [] : sections);
+  return report;
+}

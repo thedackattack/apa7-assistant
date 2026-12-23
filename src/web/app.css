@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light;
+  --ink: #22332e;
+  --muted: #52645c;
+  --green: #245843;
+  --border: #d9e2da;
+  --surface: #fff;
+  --canvas: #f1f5ee;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 15px;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+body[data-mode="extension"] { width: 480px; max-width: 100vw; min-height: 380px; }
+.shell { max-width: 730px; margin: 0 auto; padding: 22px; }
+body[data-mode="word"] .shell { padding: 15px; }
+body[data-mode="demo"] .shell { padding-top: clamp(22px, 6vw, 64px); }
+.masthead { display: flex; align-items: center; gap: 13px; margin-bottom: 20px; }
+.mark { flex: none; border-radius: 11px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-family: Georgia, serif; font-size: 1.6rem; line-height: 1.2; letter-spacing: -.025em; }
+h2 { font-family: Georgia, serif; font-size: 1.3rem; }
+h3 { font-size: 1rem; line-height: 1.35; }
+.masthead p, .report-head p { margin-top: 4px; color: var(--muted); font-size: .88rem; }
+.workspace, .report { background: var(--surface); border: 1px solid var(--border); border-radius: 15px; padding: 16px; }
+.profile-row, .input-heading, .report-head, footer { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.profile-row { margin-bottom: 13px; }
+label { font-weight: 600; }
+select, button, .upload, textarea { color: inherit; font: inherit; }
+select, button, .upload {
+  border: 1px solid var(--border); border-radius: 7px; background: white; padding: 7px 10px;
+}
+button, .upload { cursor: pointer; font-weight: 600; font-size: .87rem; }
+button:hover:not(:disabled), .upload:hover { border-color: var(--green); background: #edf5ee; }
+button:disabled { cursor: default; opacity: .56; }
+:focus-visible, .upload:focus-within { outline: 2px solid #397b61; outline-offset: 2px; }
+.text-button { color: var(--green); background: transparent; border-color: transparent; padding: 4px 6px; }
+textarea {
+  display: block; width: 100%; margin: 7px 0 12px; padding: 10px 11px; resize: vertical;
+  border: 1px solid var(--border); border-radius: 8px; background: #fafcf9; line-height: 1.5;
+}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.primary { background: var(--green); color: white; border-color: var(--green); }
+.primary:hover:not(:disabled) { background: #194632; }
+.upload { position: relative; display: inline-block; }
+.upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.hint, .status { font-size: .84rem; color: var(--muted); line-height: 1.45; }
+.hint { margin-top: 10px; }
+.status:not(:empty) { margin-top: 9px; color: var(--green); font-weight: 600; }
+.status[data-error="true"] { color: #8d321e; }
+.report { margin-top: 13px; }
+.report-head { align-items: flex-start; }
+.report-head button { flex: none; }
+.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 14px 0; }
+.summary div { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 8px; background: var(--canvas); }
+.summary strong { color: var(--green); font-size: 1.3rem; }
+.summary span { color: var(--muted); font-size: .75rem; }
+.finding { padding: 12px 0; border-top: 1px solid var(--border); }
+.finding-meta { color: var(--muted); font-size: .76rem; font-weight: 600; margin-bottom: 4px; }
+.finding[data-level="fix"] .finding-meta { color: #825122; }
+.finding p, .empty, .checklist li { font-size: .87rem; line-height: 1.5; }
+.finding p { margin-top: 5px; }
+.finding blockquote {
+  font-size: .81rem; margin: 7px 0 0; padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--border); color: var(--muted); overflow-wrap: anywhere;
+}
+.finding-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 8px; }
+a { color: var(--green); text-underline-offset: 2px; }
+.finding-actions a { font-size: .8rem; }
+.more { margin-top: 8px; }
+.checklist { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.checklist summary { font-weight: 600; cursor: pointer; }
+.checklist ul { margin-bottom: 0; padding-left: 18px; }
+.checklist li + li { margin-top: 6px; }
+footer { margin: 13px 2px 0; flex-wrap: wrap; color: var(--muted); font-size: .77rem; }
+@media (max-width: 340px) {
+  .shell { padding: 12px; }
+  .workspace, .report { padding: 12px; }
+  .profile-row, .report-head { flex-wrap: wrap; justify-content: flex-start; }
+}

@@ -1,0 +1,257 @@
+import { analyze, paragraphsFromText } from "../core/apa.mjs";
+import { maxDocxBytes, parseDocx } from "../core/ooxml.mjs";
+import { actOnWordParagraph, readWordDocument } from "./word.mjs";
+
+const mode = document.body.dataset.mode;
+const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), element => [element.id, element]));
+const practice = [
+  "Study habits and attention",
+  "Rivera (2022) described a connection between regular practice and attention.",
+  "A second study reached a similar conclusion (Morgan and Li, 2023).",
+  "",
+  "Works Cited",
+  "Rivera, T. (2020). Practice and learning. Harbor Press.",
+  "Morgan, A., & Li, P. (2023). Attention in daily life. Learning Review, 8(2), 5–12. doi:10.1234/practice"
+].join("\n");
+
+const layoutChecklist = [
+  "Confirm one readable font throughout, with APA exceptions for specific content.",
+  "Review heading levels, first-line indents, and the right-aligned page numbers.",
+  "Start the reference list on a new page and verify italics and the details for each source type."
+];
+const profileChecklist = {
+  student: "Check the title page for the title, author, affiliation, course, instructor, and due date. Check your assignment for any abstract or running-head requirement.",
+  professional: "Check the title page, running head, author note, and any abstract or keywords required by the publication.",
+  excerpt: "Compare the excerpt’s formatting and citation choices with the surrounding paper."
+};
+
+let current;
+let origin;
+let report;
+let busy = false;
+let shown = 0;
+const batchSize = 40;
+
+function setStatus(message, error = false) {
+  ui.status.textContent = message;
+  ui.status.dataset.error = error;
+}
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function setBusy(value) {
+  busy = value;
+  ui.scan.disabled = value;
+  ui.profile.disabled = value;
+  ui.draft.disabled = value;
+  ui.sample.disabled = value;
+  ui.file.disabled = value;
+  ui.selection.disabled = value;
+  ui.copy.disabled = value;
+  for (const button of ui.findings.querySelectorAll("button")) button.disabled = value;
+}
+
+function invalidate() {
+  current = undefined;
+  origin = undefined;
+  report = undefined;
+  ui.report.hidden = true;
+  setStatus("");
+}
+
+function updateReport(model, modelOrigin) {
+  current = model;
+  origin = modelOrigin;
+  report = analyze(model, ui.profile.value);
+  shown = 0;
+  ui.findings.replaceChildren();
+  ui["fix-count"].textContent = report.findings.filter(item => item.level === "fix").length;
+  ui["review-count"].textContent = report.findings.filter(item => item.level === "review").length;
+  ui["citation-count"].textContent = report.citationCount;
+  const coverage = model.formatted ? (model.partial ? "Body formatting" : "Document formatting") : "Text checks";
+  ui.scope.textContent = coverage + " · " + report.referenceCount + " reference entries found";
+  ui.checklist.replaceChildren(...[
+    profileChecklist[report.profile],
+    ...layoutChecklist,
+    "Verify quotations, citation completeness, and source details against the original works."
+  ].map(text => element("li", text)));
+  ui.report.hidden = false;
+  appendFindings();
+
+  if (!report.paragraphCount) {
+    setStatus("No readable body text was found.");
+  } else if (model.partial) {
+    setStatus("Word provided body formatting. Verify page margins manually.");
+  } else if (!model.formatted) {
+    setStatus("Plain text check complete. Open a .docx for layout checks.");
+  } else {
+    setStatus("Document check complete.");
+  }
+}
+
+function makeFinding(item) {
+  const row = element("article", "", "finding");
+  row.dataset.level = item.level;
+  row.append(
+    element("p", [item.level === "fix" ? "Change" : "Review", item.label].filter(Boolean).join(" · "), "finding-meta"),
+    element("h3", item.title),
+    element("p", item.guidance)
+  );
+  if (item.excerpt) row.append(element("blockquote", item.excerpt));
+  const controls = element("div", "", "finding-actions");
+  if (item.paragraph !== undefined && origin === "word") {
+    const find = element("button", "Find in Word");
+    find.type = "button";
+    find.addEventListener("click", () => wordAction(item, false));
+    controls.append(find);
+    if (item.fix) {
+      const apply = element("button", item.fix === "reference-indent" ? "Apply hanging indent" : "Center and bold");
+      apply.type = "button";
+      apply.addEventListener("click", () => wordAction(item, true));
+      controls.append(apply);
+    }
+  }
+  const link = element("a", "APA guidance ↗");
+  link.href = item.source;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  controls.append(link);
+  row.append(controls);
+  return row;
+}
+
+function appendFindings() {
+  if (!report.findings.length) {
+    ui.findings.append(element("p", "No findings from the automated checks. Review the checklist before submitting.", "empty"));
+  } else {
+    const visible = report.findings.slice(shown, shown + batchSize);
+    ui.findings.append(...visible.map(makeFinding));
+    shown += visible.length;
+  }
+  ui.more.hidden = shown >= report.findings.length;
+}
+
+async function work(action) {
+  if (busy) return;
+  setBusy(true);
+  setStatus("Reading document…");
+  try {
+    await action();
+  } catch (error) {
+    setStatus(error.message || "The check could not be completed.", true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function wordAction(item, fix) {
+  return work(async () => {
+    await actOnWordParagraph(current, item, fix);
+    if (fix) {
+      invalidate();
+      updateReport(await readWordDocument(), "word");
+      setStatus("Formatting updated. Results refreshed.");
+    } else {
+      setStatus("Paragraph selected in Word.");
+    }
+  });
+}
+
+function selectedText(maxLength) {
+  const focused = document.activeElement;
+  if ((focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement)
+    && typeof focused.selectionStart === "number" && focused.selectionEnd > focused.selectionStart) {
+    return focused.value.slice(focused.selectionStart, Math.min(focused.selectionEnd, focused.selectionStart + maxLength + 1));
+  }
+  return window.getSelection()?.toString().slice(0, maxLength + 1) ?? "";
+}
+
+function checkText() {
+  return work(() => {
+    if (!ui.draft.value.trim()) throw new Error("Paste some paper text or open a .docx file to check.");
+    updateReport({ paragraphs: paragraphsFromText(ui.draft.value) }, "text");
+  });
+}
+
+ui.profile.addEventListener("change", () => {
+  if (current) updateReport(current, origin);
+});
+ui.more.addEventListener("click", appendFindings);
+ui.copy.addEventListener("click", () => work(async () => {
+  const lines = report.findings.map(item =>
+    [item.title + (item.label ? " (" + item.label + ")" : ""), item.guidance, item.excerpt, item.source].filter(Boolean).join("\n")
+  );
+  await navigator.clipboard.writeText(["APA 7 Assistant", ui.scope.textContent, ...lines, "Manual checklist",
+    ...Array.from(ui.checklist.children, item => "• " + item.textContent)].join("\n\n"));
+  setStatus("Report copied.");
+}));
+
+if (mode === "word") {
+  ui.scan.textContent = "Check Word document";
+  ui["input-help"].textContent = "Checks the active document. Review each finding before applying a formatting change.";
+  if (globalThis.Office) {
+    Office.onReady(({ host }) => {
+      if (host !== Office.HostType.Word || !Office.context.requirements.isSetSupported("WordApi", "1.1")) {
+        setStatus("Open this add-in in a supported Microsoft Word client.", true);
+        return;
+      }
+      ui.scan.disabled = false;
+    }).catch(() => setStatus("Word could not start the add-in. Reopen the task pane to retry.", true));
+  } else {
+    setStatus("Word’s add-in runtime did not load. Check your connection and reopen the task pane.", true);
+  }
+  ui.scan.addEventListener("click", () => work(async () => {
+    invalidate();
+    updateReport(await readWordDocument(), "word");
+  }));
+} else {
+  ui["browser-input"].hidden = false;
+  ui.upload.hidden = false;
+  ui.scan.disabled = false;
+  ui["input-help"].textContent = "Paste or select text for citation checks. Open a .docx (up to 25 MB) to check formatting too.";
+  ui.draft.addEventListener("input", invalidate);
+  ui.sample.addEventListener("click", () => {
+    invalidate();
+    ui.draft.value = practice;
+    void checkText();
+  });
+  ui.scan.addEventListener("click", checkText);
+  ui.file.addEventListener("change", () => {
+    const file = ui.file.files[0];
+    ui.file.value = "";
+    if (!file) return;
+    void work(async () => {
+      invalidate();
+      if (!/\.docx$/iu.test(file.name) || file.size > maxDocxBytes) throw new Error("Choose a .docx file up to 25 MB.");
+      updateReport(parseDocx(new Uint8Array(await file.arrayBuffer())), "file");
+      setStatus("Checked " + file.name + ".");
+    });
+  });
+  if (mode === "extension") {
+    ui.selection.hidden = false;
+    ui.selection.addEventListener("click", () => work(async () => {
+      let results;
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        results = await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          func: selectedText, args: [ui.draft.maxLength]
+        });
+      } catch {
+        throw new Error("This page restricts extension access. Copy the text and paste it here.");
+      }
+      const selected = results.map(entry => entry.result).find(value => value?.trim());
+      if (!selected) throw new Error("Select text on the page first, or paste the text here.");
+      const paragraphs = paragraphsFromText(selected);
+      ui.draft.value = selected;
+      updateReport({ paragraphs }, "text");
+    }));
+  } else {
+    ui["input-help"].textContent = "Paste text for citation checks. Open a .docx (up to 25 MB) to check formatting too.";
+  }
+}

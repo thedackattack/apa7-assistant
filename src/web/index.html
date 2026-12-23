@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APA 7 Assistant</title>
+  <link rel="stylesheet" href="./app.css">
+  <link rel="icon" href="./icons/icon-32.png">
+  __OFFICE_SCRIPT__
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body data-mode="__MODE__">
+  <main class="shell">
+    <header class="masthead">
+      <img class="mark" src="./icons/icon-80.png" alt="" width="44" height="44">
+      <div>
+        <h1>APA 7 Assistant</h1>
+        <p>Check citations, references, and paper formatting.</p>
+      </div>
+    </header>
+
+    <section class="workspace" aria-label="Document to check">
+      <div class="profile-row">
+        <label for="profile">Paper type</label>
+        <select id="profile">
+          <option value="student">Student paper</option>
+          <option value="professional">Professional paper</option>
+          <option value="excerpt">Excerpt</option>
+        </select>
+      </div>
+
+      <div id="browser-input" hidden>
+        <div class="input-heading">
+          <label for="draft">Paper text</label>
+          <button type="button" id="sample" class="text-button">Load sample</button>
+        </div>
+        <textarea id="draft" rows="6" maxlength="500000" placeholder="Paste your draft with its reference list…"></textarea>
+      </div>
+
+      <div class="actions">
+        <button id="scan" class="primary" type="button" disabled>Check text</button>
+        <button id="selection" type="button" hidden>Use selected text</button>
+        <label id="upload" class="upload" hidden>Open .docx
+          <input id="file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+        </label>
+      </div>
+      <p id="input-help" class="hint"></p>
+      <p id="status" role="status" class="status"></p>
+    </section>
+
+    <section id="report" class="report" aria-labelledby="report-title" hidden>
+      <div class="report-head">
+        <div>
+          <h2 id="report-title">Review results</h2>
+          <p id="scope"></p>
+        </div>
+        <button id="copy" type="button">Copy report</button>
+      </div>
+      <div class="summary" aria-label="Findings summary">
+        <div><strong id="fix-count">0</strong><span>Changes</span></div>
+        <div><strong id="review-count">0</strong><span>Review</span></div>
+        <div><strong id="citation-count">0</strong><span>Citations found</span></div>
+      </div>
+      <div id="findings" class="findings"></div>
+      <button type="button" class="more" id="more" hidden>Show more findings</button>
+      <details class="checklist">
+        <summary>Manual checklist</summary>
+        <ul id="checklist"></ul>
+      </details>
+    </section>
+
+    <footer>
+      <span>Document checks run on your device.</span>
+      <a href="https://apastyle.apa.org/style-grammar-guidelines" target="_blank" rel="noreferrer">APA Style guide ↗</a>
+    </footer>
+  </main>
+</body>
+</html>

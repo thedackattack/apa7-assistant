@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xsi:type="TaskPaneApp">
+  <Id>bd0af07f-b46a-49ec-9e8c-a521d79336b6</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>APA 7 Assistant contributors</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="APA 7 Assistant"/>
+  <Description DefaultValue="Review APA 7 citations, references, and paper formatting in Microsoft Word."/>
+  <IconUrl DefaultValue="__WORD_URL__/icons/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="__WORD_URL__/icons/icon-80.png"/>
+  <SupportUrl DefaultValue="https://github.com/thedackattack/apa7-assistant/issues"/>
+  <Hosts><Host Name="Document"/></Hosts>
+  <Requirements><Sets DefaultMinVersion="1.1"><Set Name="WordApi"/></Sets></Requirements>
+  <DefaultSettings><SourceLocation DefaultValue="__WORD_URL__/index.html"/></DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <FunctionFile resid="Pane.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="ApaGroup">
+                <Label resid="Group.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icon.16"/>
+                  <bt:Image size="32" resid="Icon.32"/>
+                  <bt:Image size="80" resid="Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="OpenApa">
+                  <Label resid="Group.Label"/>
+                  <Supertip><Title resid="Group.Label"/><Description resid="Pane.Description"/></Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>ApaAssistantPane</TaskpaneId>
+                    <SourceLocation resid="Pane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icon.16" DefaultValue="__WORD_URL__/icons/icon-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="__WORD_URL__/icons/icon-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="__WORD_URL__/icons/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls><bt:Url id="Pane.Url" DefaultValue="__WORD_URL__/index.html"/></bt:Urls>
+      <bt:ShortStrings><bt:String id="Group.Label" DefaultValue="APA 7 Assistant"/></bt:ShortStrings>
+      <bt:LongStrings><bt:String id="Pane.Description" DefaultValue="Check this document for APA 7 style and formatting."/></bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>
