@@ -37,6 +37,9 @@ let bulk = [];
 let busy = false;
 let wordReady = false;
 let shown = 0;
+let pendingFindings = [];
+let reviewKeys = new Map();
+const reviewed = new Set();
 const batchSize = 40;
 
 function setStatus(message, error = false) {
@@ -60,6 +63,7 @@ function setBusy(value) {
   ui.file.disabled = value;
   ui.selection.disabled = value;
   ui.copy.disabled = value;
+  ui.more.disabled = value;
   ui["apply-all"].disabled = value;
   ui["undo-fix"].disabled = value;
   ui["copy-text"].disabled = value;
@@ -104,14 +108,39 @@ function updateFixActions() {
   ui["fix-actions"].hidden = [...ui["fix-actions"].children].every(control => control.hidden);
 }
 
+function getReviewKeys(model, findings) {
+  const counts = new Map();
+  const keys = new Map();
+  for (const item of findings) {
+    if (item.level !== "review") continue;
+    // Match findings across refreshes even if an edit moved the paragraph.
+    const signature = JSON.stringify([item.id, model.paragraphs[item.paragraph]?.text, item.excerpt]);
+    const occurrence = (counts.get(signature) ?? 0) + 1;
+    counts.set(signature, occurrence);
+    keys.set(item, signature + ":" + occurrence);
+  }
+  return keys;
+}
+
+function renderFindings(limit = batchSize) {
+  pendingFindings = report.findings.filter(item => !reviewed.has(reviewKeys.get(item)));
+  const reviewedCount = report.findings.length - pendingFindings.length;
+  ui["fix-count"].textContent = pendingFindings.filter(item => item.level === "fix").length;
+  ui["review-count"].textContent = pendingFindings.filter(item => item.level === "review").length;
+  ui["reviewed-summary"].textContent = reviewedCount
+    ? reviewedCount + (reviewedCount === 1 ? " item marked reviewed." : " items marked reviewed.")
+      + " Click Check Word document to see them again."
+    : "";
+  shown = 0;
+  ui.findings.replaceChildren();
+  appendFindings(limit);
+}
+
 function updateReport(model, modelOrigin) {
   current = model;
   origin = modelOrigin;
   report = analyze(model, ui.profile.value);
-  shown = 0;
-  ui.findings.replaceChildren();
-  ui["fix-count"].textContent = report.findings.filter(item => item.level === "fix").length;
-  ui["review-count"].textContent = report.findings.filter(item => item.level === "review").length;
+  reviewKeys = origin === "word" ? getReviewKeys(model, report.findings) : new Map();
   ui["citation-count"].textContent = report.citationCount;
   const coverage = model.formatted ? (model.partial ? "Body formatting" : "Document formatting") : "Text checks";
   ui.scope.textContent = coverage + " · " + report.referenceCount
@@ -125,7 +154,7 @@ function updateReport(model, modelOrigin) {
   ].map(text => element("li", text)));
   ui.report.hidden = false;
   updateFixActions();
-  appendFindings();
+  renderFindings();
 
   if (!report.paragraphCount) {
     setStatus("No readable body text was found.");
@@ -169,6 +198,20 @@ function makeFinding(item) {
     apply.addEventListener("click", () => applyFixes([item]));
     controls.append(apply);
   }
+  if (reviewKeys.has(item)) {
+    const confirm = element("button", "Mark reviewed", "mark-reviewed");
+    confirm.type = "button";
+    confirm.addEventListener("click", () => {
+      if (busy) return;
+      const position = pendingFindings.indexOf(item);
+      reviewed.add(reviewKeys.get(item));
+      renderFindings(shown);
+      const next = ui.findings.children[Math.min(position, ui.findings.children.length - 1)];
+      const focus = next?.querySelector(".mark-reviewed") ?? next?.querySelector("button, a") ?? ui["reviewed-summary"];
+      focus.focus();
+    });
+    controls.append(confirm);
+  }
   const link = element("a", "APA guidance ↗");
   link.href = item.source;
   link.target = "_blank";
@@ -178,15 +221,17 @@ function makeFinding(item) {
   return row;
 }
 
-function appendFindings() {
-  if (!report.findings.length) {
-    ui.findings.append(element("p", "No findings from the automated checks. Review the checklist before submitting.", "empty"));
+function appendFindings(limit = batchSize) {
+  if (!pendingFindings.length) {
+    const message = report.findings.length ? "No findings remain for this check."
+      : "No findings from the automated checks. Review the checklist before submitting.";
+    ui.findings.append(element("p", message, "empty"));
   } else {
-    const visible = report.findings.slice(shown, shown + batchSize);
+    const visible = pendingFindings.slice(shown, shown + limit);
     ui.findings.append(...visible.map(makeFinding));
     shown += visible.length;
   }
-  ui.more.hidden = shown >= report.findings.length;
+  ui.more.hidden = shown >= pendingFindings.length;
 }
 
 async function work(action) {
@@ -374,9 +419,9 @@ function checkText() {
 ui.profile.addEventListener("change", () => {
   if (current) updateReport(current, origin);
 });
-ui.more.addEventListener("click", appendFindings);
+ui.more.addEventListener("click", () => appendFindings());
 ui.copy.addEventListener("click", () => work(async () => {
-  const lines = report.findings.map(item =>
+  const lines = pendingFindings.map(item =>
     [item.title + (item.label ? " (" + item.label + ")" : ""), item.guidance, item.excerpt, item.source].filter(Boolean).join("\n")
   );
   await navigator.clipboard.writeText(["APA 7 Assistant", ui.scope.textContent, ...lines, "Manual checklist",
@@ -401,6 +446,7 @@ if (mode === "word") {
     setStatus("Word’s add-in runtime did not load. Check your connection and reopen the task pane.", true);
   }
   ui.scan.addEventListener("click", () => work(async () => {
+    reviewed.clear();
     invalidate();
     updateReport(await readWordDocument(), "word");
   }));

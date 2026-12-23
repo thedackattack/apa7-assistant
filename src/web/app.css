@@ -66,6 +66,8 @@ textarea {
 .reference-preview p { margin-top: 4px; line-height: 1.45; overflow-wrap: anywhere; }
 .reference-empty { margin-top: 10px; font-size: .87rem; line-height: 1.5; }
 .reference-empty button { margin-top: 4px; }
+.reviewed-summary:empty { display: none; }
+.reviewed-summary:not(:empty) { margin: 0 0 12px; }
 .hint, .status { font-size: .84rem; color: var(--muted); line-height: 1.45; }
 .hint { margin-top: 10px; }
 .status:not(:empty) { margin-top: 9px; color: var(--green); font-weight: 600; }

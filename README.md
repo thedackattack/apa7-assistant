@@ -29,6 +29,8 @@ npx --yes office-addin-dev-settings@4.0.1 sideload apa7-word-manifest.xml deskto
 
 Open a document and find **APA 7 Assistant** on the **Home** ribbon or under **Add-ins**. Choose **Check Word document**, then use the fix buttons in the report. **Apply formatting fixes** applies the available formatting in one step. Word applies text replacements individually and refreshes the findings after each change.
 
+Choose **Mark reviewed** to hide a review item from the current report. The review count reflects the items still pending. Click **Check Word document** again to show reviewed items that the checker still flags.
+
 For a first check, open **apa7-practice.docx** from the release. It contains a narrow margin, incorrect spacing, a plain reference heading, missing hanging indents, an older DOI format, and a citation/reference year mismatch. If Word provides only a body snapshot, the report prompts you to verify page margins manually.
 
 ## Add a reference
