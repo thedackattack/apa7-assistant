@@ -94,8 +94,9 @@ export async function addWordReference(reference) {
   const key = plan.before ?? plan.after;
   return Word.run(async context => {
     const body = context.document.body;
+    let inserted;
     if (key === undefined) {
-      body.insertOoxml(markup, Word.InsertLocation.end);
+      inserted = body.insertOoxml(markup, Word.InsertLocation.end);
     } else {
       const paragraphs = body.paragraphs;
       paragraphs.load("items/text");
@@ -105,7 +106,16 @@ export async function addWordReference(reference) {
         throw new Error("Word could not locate an editable place for this reference. You can copy the preview into the document.");
       }
       const location = plan.before === undefined ? Word.InsertLocation.after : Word.InsertLocation.before;
-      target.getRange(Word.RangeLocation.whole).insertOoxml(markup, location);
+      inserted = target.getRange(Word.RangeLocation.whole).insertOoxml(markup, location);
+    }
+    const paragraphs = inserted.paragraphs;
+    paragraphs.load("items/text");
+    await context.sync();
+    const entry = paragraphs.items.find(paragraph => clean(paragraph.text) === reference.text);
+    if (!entry) throw new Error("Word inserted the content but could not identify the new entry. Review the reference in the document.");
+    // Word can retain the destination's paragraph properties for the last paragraph it inserts.
+    for (const kind of ["alignment", "reference-indent", "reference-spacing", "double-spacing"]) {
+      formatParagraph(entry, kind);
     }
     await context.sync();
   });
