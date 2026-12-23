@@ -2,7 +2,7 @@
 
 Review citations, references, and paper formatting with a Chrome or Edge extension and a Microsoft Word add-in. Checks run on your device. Choose **Student paper**, **Professional paper**, or **Excerpt** to get the relevant review checklist. Excerpt mode skips whole-paper checks for absent or unmatched references.
 
-[Try it in your browser](https://thedackattack.github.io/apa7-assistant/demo/) · [Get the latest downloads](https://github.com/thedackattack/apa7-assistant/releases/latest)
+[Try it in your browser](https://thedackattack.github.io/apa7-assistant/demo/) · [Get the latest downloads](https://github.com/thedackattack/apa7-assistant/releases/latest) · [Report a problem](#report-a-problem)
 
 ## Chrome and Edge
 
@@ -43,6 +43,19 @@ The checker creates a **References** section when needed and can add more entrie
 - **Alphabetize references** sorts an out-of-order list with one recognizable entry per paragraph or pasted line. Sort field-managed bibliographies in your citation manager. In Word, the button requires WordApi 1.3.
 - **Start reference** uses the author and date information available in the citation. The report can show possible matches from the current reference list. Verify the source and fill in any missing information before adding it.
 - **Remove trailing punctuation** previews and removes a stray period, comma, or semicolon after a DOI or URL. Apply it from the individual finding when the mark is outside the identifier. Punctuation inside a hyperlink, a URL query, or a fragment stays available for manual review. [APA Style guidance on reference entries](https://apastyle.apa.org/style-grammar-guidelines/references/basic-principles)
+
+## Report a problem
+
+Search the [existing issues](https://github.com/thedackattack/apa7-assistant/issues) first. If you find the same problem, add your setup or reproduction steps to that issue. Otherwise, [open a new GitHub issue](https://github.com/thedackattack/apa7-assistant/issues/new).
+
+Include the following details so someone can reproduce the problem.
+
+- **Checker version.** Look for **Version** in the footer. **Copy report** includes it too. If the footer has no version label, mention that in the issue.
+- **How you’re using it.** Say whether you’re using Word desktop, Word for the web, the Chrome or Edge extension, or the web demo. Include your operating system and Word or browser version if available. Mention whether you installed the release or built it locally, and whether you checked a `.docx`, pasted text, or a webpage selection.
+- **Steps to reproduce.** List what you opened, the **Paper type** you selected, and which buttons you clicked. Mention if the problem also happens with **Load sample** or **apa7-practice.docx**.
+- **Expected and actual behavior.** Describe what you expected and what happened. Include the exact finding or error text and say whether it happens every time.
+
+GitHub issues are public. Use a short, anonymized example and remove private details from any screenshots, documents, or reports you attach.
 
 ## Run both from source
 
