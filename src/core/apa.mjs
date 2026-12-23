@@ -18,10 +18,12 @@ const parenthetical = new RegExp("^(.+?)\\s*,\\s*(" + year + ")(?=\\s*(?:,|$))",
 const datedEntry = new RegExp("^(.+?)\\s+\\((" + year + ")(,\\s*[^()]*)?\\)\\.\\s+(\\S.*)$", "isu");
 const personalAuthors = /(?:^|,\s*(?:&\s*)?|(?:…|\. \. \.)\s+)([^,]+),\s+((?:\p{Lu}\.(?:[-–]?\s*)?)+)/gu;
 const legacyDoi = /(?:^|\s)(doi:\s*|https?:\/\/dx\.doi\.org\/|http:\/\/doi\.org\/|doi\.org\/)(?=10\.\d{4,9}\/\S+\s*$)/iu;
+const trailingLink = /(?:^|\s)((?:https?:\/\/|(?:doi:\s*|(?:dx\.)?doi\.org\/)10\.\d{4,9}\/)[^\s<>"“”]+)([.,;])\s*$/iu;
 
 export const fixLabels = {
   "reference-label": "Rename to References",
   "doi-format": "Update DOI link",
+  "link-period": "Remove trailing punctuation",
   "reference-heading": "Center and bold",
   "reference-indent": "Apply hanging indent",
   "reference-spacing": "Remove extra spacing",
@@ -214,7 +216,9 @@ function finding(report, id, level, title, guidance, source, paragraph, fix, exc
 
 function suggestReplacement(item, paragraph, start, before, after, fix = item.id) {
   const end = start + before.length;
-  if (paragraph.format && !paragraph.editableText?.some(([first, last]) => start >= first && end <= last)) return;
+  const editableTail = fix === "link-period" && start >= paragraph.editableTailFrom && end <= paragraph.text.length;
+  if (paragraph.format && !editableTail
+    && !paragraph.editableText?.some(([first, last]) => start >= first && end <= last)) return;
   item.fix = fix;
   item.replacement = { start, before, after };
 }
@@ -245,9 +249,18 @@ function inspectReferences(report, heading, entries, citations, excerptOnly) {
       suggestReplacement(report.findings.at(-1), paragraph, doi.index + doi[0].length - prefix.length,
         prefix, "https://doi.org/");
     }
-    if (/https?:\/\/\S+\.$/iu.test(text)) {
-      finding(report, "link-period", "review", "Check the period after this link",
+    const link = paragraph.text.match(trailingLink);
+    if (link) {
+      const [, url, punctuation] = link;
+      finding(report, "link-period", "review", "Check trailing punctuation after this link",
         "Omit trailing punctuation after a DOI or URL unless it belongs to the identifier.", "doi", paragraph);
+      // A query, fragment, or sequence of punctuation may be part of the address itself.
+      if (!/[?#]/u.test(url) && !/[.,;]$/u.test(url)) {
+        const item = report.findings.at(-1);
+        const start = paragraph.text.trimEnd().length - punctuation.length;
+        suggestReplacement(item, paragraph, start, punctuation, "");
+        if (item.replacement) item.replacement.locator = { start: start - url.length, text: url + punctuation };
+      }
     }
 
     const format = paragraph.format;

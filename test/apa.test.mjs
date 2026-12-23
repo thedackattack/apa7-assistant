@@ -79,7 +79,7 @@ test("supports sectionless Word body snapshots and rejects broken DOCX", () => {
 
 test("applies explicit text changes while preserving citation years and line endings", () => {
   const input = "Discussed by Rivera (2022).\r\nWorks Cited\r\nRivera, T. (2020). A report. doi:10.1234/Example.";
-  const changes = check(input).findings.filter(item => item.replacement);
+  const changes = check(input).findings.filter(item => item.replacement && item.fix !== "link-period");
   assert.equal(changes.length, 2);
   const revised = applyTextFixes(input, changes);
   assert.equal(revised, "Discussed by Rivera (2022).\r\nReferences\r\nRivera, T. (2020). A report. https://doi.org/10.1234/Example.");
@@ -121,6 +121,7 @@ test("requires manual editing of linked DOI text and signed or protected DOCX fi
   ));
   const findings = analyze(parseDocx(zipSync(parts))).findings;
   assert.equal(findings.find(item => item.id === "doi-format").fix, undefined);
+  assert.equal(findings.find(item => item.id === "link-period").fix, undefined);
   parts["_xmlsignatures/sig1.xml"] = strToU8("<Signed/>");
   const signed = zipSync(parts);
   assert(parseDocx(signed).readOnly);
@@ -129,6 +130,50 @@ test("requires manual editing of linked DOI text and signed or protected DOCX fi
   parts["word/settings.xml"] = strToU8('<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
     + '<w:documentProtection w:enforcement="1"/></w:settings>');
   assert(parseDocx(zipSync(parts)).readOnly);
+});
+
+test("offers an explicit link punctuation deletion while leaving ambiguous addresses for review", () => {
+  const input = [
+    "References",
+    "Adams, A. (2022). A report. Press. https://doi.org/10.1234/practice(1).  ",
+    "Baker, B. (2022). Another report. Example. https://example.org/report,",
+    "Chen, C. (2022). A report. Example. https://example.org/search?q=practice.",
+    "Diaz, D. (2022). A report. Example. https://example.org/report#note;",
+    "Eames, E. (2022). A report. Example. https://example.org/report%2E",
+    "Faulk, F. (2022). A report. Press. doi:10.1234/example;"
+  ].join("\r\n");
+  const findings = check(input).findings.filter(item => item.id === "link-period");
+  const fixes = findings.filter(item => item.replacement);
+  assert.equal(findings.length, 5);
+  assert.deepEqual(fixes.map(item => item.replacement.locator.text), [
+    "https://doi.org/10.1234/practice(1).", "https://example.org/report,", "doi:10.1234/example;"
+  ]);
+  const revised = applyTextFixes(input, fixes);
+  assert.equal(revised, input.replace("practice(1).  ", "practice(1)  ").replace("/report,", "/report").replace("example;", "example"));
+  assert.equal(check(revised).findings.filter(item => item.fix === "link-period").length, 0);
+});
+
+test("removes a period in a separate DOCX run without modifying the adjacent hyperlink", () => {
+  const parts = unzipSync(practiceDocx());
+  const link = "https://doi.org/10.1234/practice";
+  const relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const source = strFromU8(parts["word/document.xml"]).replace(
+    "http://dx.doi.org/10.1234/practice.</w:t></w:r>",
+    '</w:t></w:r><w:hyperlink xmlns:r="' + relations + '" r:id="rIdLink"><w:r><w:t>'
+    + link + '</w:t></w:r></w:hyperlink><w:r><w:t>.</w:t></w:r>'
+  );
+  parts["word/document.xml"] = strToU8(source);
+  parts["word/_rels/document.xml.rels"] = strToU8(strFromU8(parts["word/_rels/document.xml.rels"])
+    .replace("</Relationships>", '<Relationship Id="rIdLink" Type="' + relations + '/hyperlink" Target="'
+      + link + '" TargetMode="External"/></Relationships>'));
+  const bytes = zipSync(parts);
+  const item = analyze(parseDocx(bytes)).findings.find(finding => finding.fix === "link-period");
+  assert.equal(item.replacement.before, ".");
+  const revised = applyDocxFixes(bytes, [item]);
+  const updated = unzipSync(revised.bytes);
+  assert.deepEqual(updated["word/_rels/document.xml.rels"], parts["word/_rels/document.xml.rels"]);
+  assert(strFromU8(updated["word/document.xml"]).includes("<w:t>" + link + "</w:t></w:r></w:hyperlink>"));
+  assert(!ids(analyze(parseDocx(revised.bytes))).has("link-period"));
 });
 
 test("offers exact ampersand edits in parenthetical citations, preserving narrative and group names", () => {

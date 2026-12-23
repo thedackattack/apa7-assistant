@@ -42,6 +42,7 @@ The checker creates a **References** section when needed and can add more entrie
 - **Replace and with &** changes the connector in a recognized two-author parenthetical citation. Word and DOCX offer the edit for text they can safely replace.
 - **Alphabetize references** sorts an out-of-order list with one recognizable entry per paragraph or pasted line. Sort field-managed bibliographies in your citation manager. In Word, the button requires WordApi 1.3.
 - **Start reference** uses the author and date information available in the citation. The report can show possible matches from the current reference list. Verify the source and fill in any missing information before adding it.
+- **Remove trailing punctuation** previews and removes a stray period, comma, or semicolon after a DOI or URL. Apply it from the individual finding when the mark is outside the identifier. Punctuation inside a hyperlink, a URL query, or a fragment stays available for manual review. [APA Style guidance on reference entries](https://apastyle.apa.org/style-grammar-guidelines/references/basic-principles)
 
 ## Run both from source
 

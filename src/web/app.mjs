@@ -101,7 +101,7 @@ function canApply(item) {
 }
 
 function updateFixActions() {
-  bulk = report.findings.filter(item => canApply(item) && (origin !== "word" || !item.replacement));
+  bulk = report.findings.filter(item => canApply(item) && item.fix !== "link-period" && (origin !== "word" || !item.replacement));
   ui["apply-all"].hidden = bulk.length < 2;
   ui["apply-all"].textContent = "Apply " + bulk.length + (origin === "word" ? " formatting fixes" : " available fixes");
   const canSort = origin !== "word" || Office.context.requirements.isSetSupported("WordApi", "1.3");
@@ -189,8 +189,12 @@ function makeFinding(item) {
     }
   }
   if (item.replacement) {
-    const { before, after } = item.replacement;
-    row.append(element("p", "“" + before.trimEnd() + "” → “" + after + "”"));
+    const { before, after, locator } = item.replacement;
+    if (item.fix === "link-period") {
+      row.append(element("blockquote", locator.text + " → " + locator.text.slice(0, -before.length)));
+    } else {
+      row.append(element("p", "“" + before.trimEnd() + "” → “" + after + "”"));
+    }
   }
   const controls = element("div", "", "finding-actions");
   if (item.paragraph !== undefined && origin === "word") {

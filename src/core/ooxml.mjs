@@ -133,8 +133,29 @@ function plainTextNodes(paragraph) {
   return runs.flatMap(run => children(run, "t"));
 }
 
-function textSpans(textNodes) {
-  let offset = 0;
+function trailingTextNodes(paragraph) {
+  const nodes = [];
+  for (let element = paragraph.lastChild; element; element = element.previousSibling) {
+    if (element.nodeType !== 1) continue;
+    if (!isWord(element)) break;
+    if (["pPr", "proofErr", "bookmarkStart", "bookmarkEnd"].includes(element.localName)) continue;
+    if (element.localName !== "r") break;
+    for (let part = element.lastChild; part; part = part.previousSibling) {
+      if (part.nodeType !== 1) continue;
+      if (!isWord(part)) return nodes.reverse();
+      if (part.localName === "rPr") continue;
+      if (part.localName !== "t") return nodes.reverse();
+      nodes.push(part);
+    }
+  }
+  return nodes.reverse();
+}
+
+function tailOffset(nodes, textLength) {
+  return textLength - nodes.reduce((length, node) => length + node.textContent.length, 0);
+}
+
+function textSpans(textNodes, offset = 0) {
   return textNodes.map(node => {
     const start = offset;
     offset += node.textContent.length;
@@ -181,9 +202,10 @@ function readDocument(document, stylesRoot, locations = { paragraphs: [], sectio
     const key = paragraphs.length;
     const canFormat = node.parentNode === body && !child(properties, "pPrChange");
     const editableText = canFormat ? textSpans(plainTextNodes(node)) : [];
+    const editableTailFrom = canFormat ? tailOffset(trailingTextNodes(node), text.length) : text.length;
     locations.paragraphs.push(node);
     paragraphs.push({
-      key, label: "Paragraph " + (key + 1), text, format, editableText, canFormat,
+      key, label: "Paragraph " + (key + 1), text, format, editableText, editableTailFrom, canFormat,
       canReorder: canFormat && canMoveParagraph(node),
       isDisplay: /^(?:caption|tabletext|figuretext|equation)$/iu.test(styleId ?? "")
     });
@@ -255,11 +277,12 @@ function attributes(node, values) {
   }
 }
 
-function updateParagraph(node, item) {
+function updateParagraph(node, item, paragraph) {
   if (item.replacement) {
-    const nodes = plainTextNodes(node);
+    const trailing = item.fix === "link-period";
+    const nodes = trailing ? trailingTextNodes(node) : plainTextNodes(node);
     const { start, before } = item.replacement;
-    const spans = textSpans(nodes);
+    const spans = textSpans(nodes, trailing ? tailOffset(nodes, paragraph.text.length) : 0);
     const index = spans.findIndex(([first, last]) => start >= first && start + before.length <= last);
     if (index < 0) throw new Error("This text is split across Word formatting or a field. Edit it in Word.");
     nodes[index].textContent = replaceText(nodes[index].textContent, { ...item.replacement, start: start - spans[index][0] });
@@ -320,7 +343,7 @@ export function applyDocxFixes(bytes, findings) {
         attributes(margins, { top: "1440", right: "1440", bottom: "1440", left: "1440" });
       } else {
         if (!model.paragraphs[item.paragraph]?.canFormat) throw new Error("This paragraph requires editing in Word.");
-        updateParagraph(locations.paragraphs[item.paragraph], item);
+        updateParagraph(locations.paragraphs[item.paragraph], item, model.paragraphs[item.paragraph]);
       }
     }
   });

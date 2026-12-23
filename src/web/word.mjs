@@ -203,14 +203,15 @@ export function applyWordFixes(document, findings) {
 
     const replacements = changes.filter(({ item }) => item.replacement).map(({ target, item }) => {
       const { before, after, locator } = item.replacement;
-      const results = target.search(locator?.text ?? before, { matchCase: true });
+      const trailing = item.fix === "link-period";
+      const results = target.search(trailing ? before : locator?.text ?? before, { matchCase: true });
       results.load("items/text");
-      return { before, after, locator, results, paragraph: document.paragraphs[item.paragraph] };
+      return { before, after, locator, trailing, results, paragraph: document.paragraphs[item.paragraph] };
     });
     if (replacements.length) await context.sync();
     for (const replacement of replacements) {
-      const { before, locator, results, paragraph } = replacement;
-      if (!locator) continue;
+      const { before, locator, trailing, results, paragraph } = replacement;
+      if (!locator || trailing) continue;
       const occurrence = paragraph.text.slice(0, locator.start).split(locator.text).length - 1;
       if (results.items.length !== paragraph.text.split(locator.text).length - 1
         || results.items[occurrence]?.text !== locator.text) {
@@ -219,10 +220,15 @@ export function applyWordFixes(document, findings) {
       replacement.results = results.items[occurrence].search(before, { matchCase: true, matchWholeWord: true });
       replacement.results.load("items/text");
     }
-    if (replacements.some(item => item.locator)) await context.sync();
-    if (replacements.some(({ before, results }) => results.items.length !== 1 || results.items[0].text !== before)) {
-      throw new Error("Word could not uniquely locate the text to replace. Edit this finding manually.");
-    }
+    if (replacements.some(item => item.locator && !item.trailing)) await context.sync();
+    const edits = replacements.map(({ before, after, trailing, results, paragraph }) => {
+      const count = trailing ? paragraph.text.split(before).length - 1 : 1;
+      const range = results.items.at(-1);
+      if (results.items.length !== count || range?.text !== before) {
+        throw new Error("Word could not uniquely locate the text to replace. Edit this finding manually.");
+      }
+      return { range, after };
+    });
 
     for (const { item, target } of changes) {
       if (item.fix === "margins") {
@@ -235,8 +241,9 @@ export function applyWordFixes(document, findings) {
         formatParagraph(target, item.fix);
       }
     }
-    for (const { after, results } of replacements) {
-      results.items[0].insertText(after, Word.InsertLocation.replace);
+    for (const { after, range } of edits) {
+      if (after) range.insertText(after, Word.InsertLocation.replace);
+      else range.delete();
     }
     await context.sync();
   });
