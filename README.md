@@ -9,6 +9,7 @@ Review citations, references, and paper formatting with a Chrome or Edge extensi
 1. Download **apa7-chromium.zip** from the latest release and extract it to a folder you can keep.
 2. Open **chrome://extensions** in Chrome or **edge://extensions** in Edge. Turn on **Developer mode**, choose **Load unpacked**, and select the extracted folder containing **manifest.json**.
 3. Open **APA 7 Assistant** from the extensions menu. Click **Load sample**, paste a draft and choose **Check text**, or select text on a webpage and choose **Use selected text**. Use **Open .docx** to check document formatting.
+4. Use the buttons beside a finding or **Apply available fixes**. Copy the revised text or download the revised DOCX. Each download creates a copy, and **Undo last change** reverses the last set of browser edits.
 
 To update, extract the new files into the same folder and click **Reload** on the extensions page. Use **Remove** on that page to uninstall. [Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) · [Edge instructions](https://learn.microsoft.com/microsoft-edge/extensions-chromium/getting-started/extension-sideloading)
 
@@ -26,7 +27,7 @@ On Windows, you can also sideload the downloaded manifest with Microsoft’s dev
 npx --yes office-addin-dev-settings@4.0.1 sideload apa7-word-manifest.xml desktop --app word
 ~~~
 
-Open a document and find **APA 7 Assistant** on the **Home** ribbon or under **Add-ins**. Choose **Check Word document**. You can select a flagged paragraph, center and bold the reference heading, or apply a hanging indent to a reference entry. Word’s **Undo** can reverse a change.
+Open a document and find **APA 7 Assistant** on the **Home** ribbon or under **Add-ins**. Choose **Check Word document**, then use the fix buttons in the report. **Apply formatting fixes** applies the available formatting in one step. Word applies text replacements individually and refreshes the findings after each change.
 
 For a first check, open **apa7-practice.docx** from the release. It contains a narrow margin, incorrect spacing, a plain reference heading, missing hanging indents, an older DOI format, and a citation/reference year mismatch. If Word provides only a body snapshot, the report prompts you to verify page margins manually.
 
@@ -53,6 +54,7 @@ The checker uses document text and formatting in memory. The browser extension u
 
 - **Text.** Common author–date citations, probable citation/reference mismatches, reference-list labels and alphabetical order, and DOI/URL formatting.
 - **Word documents.** Readable DOCX body paragraphs, section margins when available, double spacing, justified text, and reference heading and entry formatting.
+- **Available fixes.** One-inch margins, double line spacing, left alignment for justified text, reference-heading centering and bold, hanging indents, extra spacing between entries, standard reference labels, and plain-text DOI prefixes. In Word, section margin changes require a supported desktop build. Text replacements require a match the checker can safely locate. Linked DOIs, field-generated text, citation matches, and source accuracy may need manual review.
 - **Manual review.** Title pages, page numbers, heading levels, fonts, italics, quotations, tables, figures, and source accuracy. The matcher uses author and year heuristics. Uncommon sources, group abbreviations, ambiguous author/year combinations, and complex Word layouts may require manual review.
 
 Use the report alongside your assignment or publication requirements. This is an independent project. [APA Style paper format](https://apastyle.apa.org/style-grammar-guidelines/paper-format) · [APA Style reference list setup](https://apastyle.apa.org/style-grammar-guidelines/paper-format/reference-list) · [APA Style citation guidance](https://apastyle.apa.org/style-grammar-guidelines/citations/basic-principles)

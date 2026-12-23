@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DOMParser } from "@xmldom/xmldom";
-import { unzipSync, strFromU8 } from "fflate";
-import { analyze, paragraphsFromText } from "../src/core/apa.mjs";
-import { parseDocx, parseFlatOoxml } from "../src/core/ooxml.mjs";
+import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
+import { analyze, applyTextFixes, paragraphsFromText } from "../src/core/apa.mjs";
+import { applyDocxFixes, parseDocx, parseFlatOoxml } from "../src/core/ooxml.mjs";
 import { practiceDocx } from "../scripts/practice.mjs";
 
 globalThis.DOMParser = DOMParser;
+globalThis.XMLSerializer = XMLSerializer;
 
 function check(text, profile) {
   return analyze({ paragraphs: paragraphsFromText(text) }, profile);
@@ -74,4 +75,58 @@ test("supports sectionless Word body snapshots and rejects broken DOCX", () => {
   assert(ids(report).has("double-spacing"));
   assert(!ids(report).has("margins"));
   assert.throws(() => parseDocx(new Uint8Array([1, 2, 3])), /Could not open/);
+});
+
+test("applies explicit text changes while preserving citation years and line endings", () => {
+  const input = "Discussed by Rivera (2022).\r\nWorks Cited\r\nRivera, T. (2020). A report. doi:10.1234/Example.";
+  const changes = check(input).findings.filter(item => item.replacement);
+  assert.equal(changes.length, 2);
+  const revised = applyTextFixes(input, changes);
+  assert.equal(revised, "Discussed by Rivera (2022).\r\nReferences\r\nRivera, T. (2020). A report. https://doi.org/10.1234/Example.");
+  assert(ids(check(revised)).has("missing-reference"));
+  assert(ids(check(revised)).has("link-period"));
+  assert.throws(() => applyTextFixes(input.replace("Works Cited", "References"), changes), /text changed/);
+});
+
+test("applies DOCX edits while preserving the original file and other archive parts", () => {
+  const parts = unzipSync(practiceDocx());
+  const source = strFromU8(parts["word/document.xml"]).replace(
+    "<w:p><w:r><w:t xml:space=\"preserve\">Study habits",
+    '<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t xml:space="preserve">Study habits'
+  ).replace(
+    "<w:p><w:r><w:t xml:space=\"preserve\">Rivera, T.",
+    '<w:p><w:pPr><w:spacing w:after="160"/></w:pPr><w:r><w:t xml:space="preserve">Rivera, T.'
+  );
+  parts["word/document.xml"] = strToU8(source);
+  parts["word/media/unchanged.bin"] = new Uint8Array([4, 22, 8, 17]);
+  const input = zipSync(parts);
+  const initial = analyze(parseDocx(input));
+  const fixes = initial.findings.filter(item => item.fix);
+  assert(fixes.some(item => item.fix === "alignment"));
+  assert(fixes.some(item => item.fix === "reference-spacing"));
+  const revised = applyDocxFixes(input, fixes);
+  const reparsed = analyze(parseDocx(revised.bytes));
+  assert.equal(reparsed.findings.filter(item => item.fix).length, 0);
+  assert(ids(reparsed).has("missing-reference"));
+  for (const [key, value] of Object.entries(unzipSync(input))) assert.deepEqual(value, parts[key]);
+  assert.deepEqual(unzipSync(revised.bytes)["word/media/unchanged.bin"], parts["word/media/unchanged.bin"]);
+});
+
+test("requires manual editing of linked DOI text and signed or protected DOCX files", () => {
+  const parts = unzipSync(practiceDocx());
+  const source = strFromU8(parts["word/document.xml"]);
+  parts["word/document.xml"] = strToU8(source.replace(
+    "http://dx.doi.org/10.1234/practice.</w:t></w:r>",
+    '</w:t></w:r><w:hyperlink w:anchor="example"><w:r><w:t>http://dx.doi.org/10.1234/practice.</w:t></w:r></w:hyperlink>'
+  ));
+  const findings = analyze(parseDocx(zipSync(parts))).findings;
+  assert.equal(findings.find(item => item.id === "doi-format").fix, undefined);
+  parts["_xmlsignatures/sig1.xml"] = strToU8("<Signed/>");
+  const signed = zipSync(parts);
+  assert(parseDocx(signed).readOnly);
+  assert.throws(() => applyDocxFixes(signed, findings), /protected or digitally signed/);
+  delete parts["_xmlsignatures/sig1.xml"];
+  parts["word/settings.xml"] = strToU8('<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    + '<w:documentProtection w:enforcement="1"/></w:settings>');
+  assert(parseDocx(zipSync(parts)).readOnly);
 });

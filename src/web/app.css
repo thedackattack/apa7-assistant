@@ -44,6 +44,8 @@ textarea {
   border: 1px solid var(--border); border-radius: 8px; background: #fafcf9; line-height: 1.5;
 }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.fix-actions { margin-bottom: 12px; }
+.download { padding: 7px 0; font-weight: 600; font-size: .87rem; }
 .primary { background: var(--green); color: white; border-color: var(--green); }
 .primary:hover:not(:disabled) { background: #194632; }
 .upload { position: relative; display: inline-block; }

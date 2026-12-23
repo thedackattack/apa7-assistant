@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "APA 7 Assistant",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Review APA 7 citations, references, and Word document formatting on your device.",
   "permissions": ["activeTab", "scripting"],
   "action": {

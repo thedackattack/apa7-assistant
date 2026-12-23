@@ -51,38 +51,111 @@ function readWordBody() {
   });
 }
 
+export function canApplyWordFix(document, item) {
+  if (item.fix === "margins") return Office.context.requirements.isSetSupported("WordApiDesktop", "1.3");
+  return item.fix && document.paragraphs[item.paragraph]?.canFormat;
+}
+
 function clean(text) {
   return text.replace(/[\r\n\v]+/gu, "\n").trim();
 }
 
-export function actOnWordParagraph(document, finding, fix) {
+function locateParagraphs(snapshot, paragraphs) {
+  const live = paragraphs.map(paragraph => clean(paragraph.text));
+  const expected = snapshot.paragraphs.map(paragraph => clean(paragraph.text));
+  // Word can expose extra paragraphs in tables or content controls.
+  const sameOrder = live.length === expected.length && live.every((text, index) => text === expected[index]);
+  if (sameOrder) return index => paragraphs[index];
+  const byText = new Map();
+  for (const [index, text] of live.entries()) {
+    byText.set(text, byText.has(text) ? null : paragraphs[index]);
+  }
+  return index => byText.get(expected[index]);
+}
+
+export function selectWordParagraph(document, item) {
   return Word.run(async context => {
     const paragraphs = context.document.body.paragraphs;
     paragraphs.load("items/text");
     await context.sync();
+    const target = locateParagraphs(document, paragraphs.items)(item.paragraph);
+    if (!target) throw new Error("Word could not uniquely locate this paragraph. Find it using the excerpt in the report.");
+    target.select();
+    await context.sync();
+  });
+}
 
-    const expected = document.paragraphs.find(paragraph => paragraph.key === finding.paragraph);
-    const matches = paragraphs.items.filter(paragraph => clean(paragraph.text) === clean(expected.text));
-    if (matches.length !== 1) throw new Error("Word could not uniquely locate this paragraph. Find it using the excerpt in the report.");
-    const target = matches[0];
+function formatParagraph(paragraph, kind) {
+  switch (kind) {
+    case "reference-heading":
+      paragraph.alignment = Word.Alignment.centered;
+      paragraph.font.bold = true;
+      break;
+    case "reference-indent":
+      paragraph.leftIndent = 36;
+      paragraph.firstLineIndent = -36;
+      break;
+    case "reference-spacing":
+      paragraph.spaceBefore = 0;
+      paragraph.spaceAfter = 0;
+      break;
+    case "double-spacing":
+      paragraph.lineSpacing = 24;
+      break;
+    case "alignment":
+      paragraph.alignment = Word.Alignment.left;
+      break;
+    default:
+      throw new Error("This finding requires manual review.");
+  }
+}
 
-    if (fix) {
-      const position = paragraphs.items.indexOf(target);
-      const nearestBoundary = paragraphs.items.slice(0, position)
-        .filter(paragraph => /^(?:references?|works cited|bibliography|reference list|appendix(?: [a-z])?|table \d+|figure \d+|footnotes)[.:]?$/iu.test(paragraph.text.trim()))
-        .pop();
-      const heading = /^(?:references?|works cited|bibliography|reference list)[.:]?$/iu;
-      if (finding.fix === "reference-heading" && heading.test(target.text.trim())) {
-        target.alignment = Word.Alignment.centered;
-        target.font.bold = true;
-      } else if (finding.fix === "reference-indent" && nearestBoundary && heading.test(nearestBoundary.text.trim())) {
-        target.leftIndent = 36;
-        target.firstLineIndent = -36;
-      } else {
-        throw new Error("The reference section changed. Check the document again before applying a fix.");
+export function applyWordFixes(document, findings) {
+  return Word.run(async context => {
+    const body = context.document.body.paragraphs;
+    const sections = context.document.sections;
+    const needsParagraphs = findings.some(item => item.paragraph !== undefined);
+    const needsSections = findings.some(item => item.fix === "margins");
+    if (needsParagraphs) body.load("items/text");
+    if (needsSections) sections.load("items");
+    await context.sync();
+
+    if (needsSections && sections.items.length !== document.sections.length) {
+      throw new Error("The document sections changed. Run the check again.");
+    }
+    const locate = needsParagraphs ? locateParagraphs(document, body.items) : undefined;
+    const changes = findings.map(item => ({
+      item,
+      target: item.fix === "margins" ? sections.items[item.section] : locate(item.paragraph)
+    }));
+    if (changes.some(({ target }) => !target)) {
+      throw new Error("Word could not uniquely locate every paragraph. Use the individual buttons for other findings.");
+    }
+
+    const replacements = changes.filter(({ item }) => item.replacement).map(({ target, item }) => {
+      const { before, after } = item.replacement;
+      const results = target.search(before, { matchCase: true });
+      results.load("items/text");
+      return { before, after, results };
+    });
+    if (replacements.length) await context.sync();
+    if (replacements.some(({ before, results }) => results.items.length !== 1 || results.items[0].text !== before)) {
+      throw new Error("Word could not uniquely locate the text to replace. Edit this finding manually.");
+    }
+
+    for (const { item, target } of changes) {
+      if (item.fix === "margins") {
+        const setup = target.pageSetup;
+        setup.topMargin = 72;
+        setup.rightMargin = 72;
+        setup.bottomMargin = 72;
+        setup.leftMargin = 72;
+      } else if (!item.replacement) {
+        formatParagraph(target, item.fix);
       }
-    } else {
-      target.select();
+    }
+    for (const { after, results } of replacements) {
+      results.items[0].insertText(after, Word.InsertLocation.replace);
     }
     await context.sync();
   });

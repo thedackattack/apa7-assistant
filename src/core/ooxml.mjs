@@ -1,7 +1,9 @@
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
+import { replaceText } from "./apa.mjs";
 
 export const maxDocxBytes = 25 * 1024 * 1024;
 const maxXmlBytes = 12 * 1024 * 1024;
+const maxExpandedBytes = 100 * 1024 * 1024;
 const transitional = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const strict = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 const packageNamespace = "http://schemas.microsoft.com/office/2006/xmlPackage";
@@ -122,7 +124,25 @@ function* bodyParagraphs(node) {
   }
 }
 
-function readDocument(document, stylesRoot) {
+function plainTextNodes(paragraph) {
+  const content = Array.from(paragraph.childNodes).filter(node => node.nodeType === 1);
+  if (content.some(node => !isWord(node) || !["pPr", "r", "proofErr", "bookmarkStart", "bookmarkEnd"].includes(node.localName))) return [];
+  const runs = children(paragraph, "r");
+  if (runs.some(run => Array.from(run.childNodes).some(node =>
+    node.nodeType === 1 && (!isWord(node) || !["rPr", "t"].includes(node.localName))))) return [];
+  return runs.flatMap(run => children(run, "t"));
+}
+
+function textSpans(textNodes) {
+  let offset = 0;
+  return textNodes.map(node => {
+    const start = offset;
+    offset += node.textContent.length;
+    return [start, offset];
+  });
+}
+
+function readDocument(document, stylesRoot, locations = { paragraphs: [], sections: [] }) {
   const body = child(document, "body");
   if (!body) throw new Error("No Word document body was found.");
   const styles = getStyles(stylesRoot);
@@ -131,6 +151,7 @@ function readDocument(document, stylesRoot) {
 
   function readSection(section) {
     if (!section) return;
+    locations.sections.push(section);
     const margins = child(section, "pgMar");
     sections.push(Object.fromEntries(["top", "right", "bottom", "left"]
       .map(side => [side, integer(margins, side)]).filter(([, value]) => value !== undefined)));
@@ -145,8 +166,11 @@ function readDocument(document, stylesRoot) {
     const text = runs.map(run => run.text).join("");
     format.bold = runs.filter(run => run.text.trim()).every(run => run.bold);
     const key = paragraphs.length;
+    const canFormat = node.parentNode === body && !child(properties, "pPrChange");
+    const editableText = canFormat ? textSpans(plainTextNodes(node)) : [];
+    locations.paragraphs.push(node);
     paragraphs.push({
-      key, label: "Paragraph " + (key + 1), text, format,
+      key, label: "Paragraph " + (key + 1), text, format, editableText, canFormat,
       isDisplay: /^(?:caption|tabletext|figuretext|equation)$/iu.test(styleId ?? "")
     });
     readSection(child(properties, "sectPr"));
@@ -155,13 +179,19 @@ function readDocument(document, stylesRoot) {
   return { paragraphs, sections, formatted: true };
 }
 
-export function parseDocx(bytes) {
+function readArchive(bytes, edit) {
   if (bytes.byteLength > maxDocxBytes) throw new Error("Use a .docx file up to 25 MB.");
   let parts;
+  let expanded = 0;
+  let signed = false;
   try {
     parts = unzipSync(bytes, { filter(entry) {
-      if (!["word/document.xml", "word/styles.xml"].includes(entry.name)) return false;
-      if (entry.originalSize > maxXmlBytes) throw new Error("The document text or styles exceed the 12 MB XML limit.");
+      if (/^_xmlsignatures\//iu.test(entry.name)) signed = true;
+      const inspect = ["word/document.xml", "word/styles.xml", "word/settings.xml"].includes(entry.name);
+      if (inspect && entry.originalSize > maxXmlBytes) throw new Error("The document text or styles exceed the 12 MB XML limit.");
+      if (!edit && !inspect) return false;
+      expanded += entry.originalSize;
+      if (expanded > maxExpandedBytes) throw new Error("The expanded document exceeds 100 MB.");
       return true;
     } });
   } catch (error) {
@@ -174,7 +204,105 @@ export function parseDocx(bytes) {
       : bytes[0] === 0xFE && bytes[1] === 0xFF ? "utf-16be" : "utf-8";
     return xml(new TextDecoder(utf16, { fatal: true }).decode(bytes));
   };
-  return readDocument(decode("document"), decode("styles"));
+  const root = decode("document");
+  const styles = decode("styles");
+  const settings = decode("settings");
+  const protection = attr(child(settings, "documentProtection"), "enforcement");
+  const readOnly = signed || ["1", "true", "on"].includes(protection);
+  return { parts, root, styles, readOnly };
+}
+
+export function parseDocx(bytes) {
+  const { root, styles, readOnly } = readArchive(bytes, false);
+  return { ...readDocument(root, styles), readOnly };
+}
+
+const paragraphPropertyOrder = "spacing ind contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange".split(" ");
+const runPropertyOrder = "b bCs i iCs caps smallCaps strike dstrike outline shadow emboss imprint noProof snapToGrid vanish webHidden color spacing w kern position sz szCs highlight u effect bdr shd fitText vertAlign rtl cs em lang eastAsianLayout specVanish oMath rPrChange".split(" ");
+
+function ensureChild(parent, name, before) {
+  const existing = child(parent, name);
+  if (existing) return existing;
+  const qualifiedName = parent.prefix ? parent.prefix + ":" + name : name;
+  const created = parent.ownerDocument.createElementNS(parent.namespaceURI, qualifiedName);
+  parent.insertBefore(created, before ?? null);
+  return created;
+}
+
+function property(parent, name, order) {
+  const later = order.slice(order.indexOf(name) + 1);
+  return ensureChild(parent, name, children(parent).find(node => later.includes(node.localName)));
+}
+
+function attributes(node, values) {
+  for (const [name, value] of Object.entries(values)) {
+    if (value === null) node.removeAttributeNS(node.namespaceURI, name);
+    else node.setAttributeNS(node.namespaceURI, (node.prefix || "w") + ":" + name, value);
+  }
+}
+
+function updateParagraph(node, item) {
+  if (item.replacement) {
+    const nodes = plainTextNodes(node);
+    const { start, before } = item.replacement;
+    const spans = textSpans(nodes);
+    const index = spans.findIndex(([first, last]) => start >= first && start + before.length <= last);
+    if (index < 0) throw new Error("This text is split across Word formatting or a field. Edit it in Word.");
+    nodes[index].textContent = replaceText(nodes[index].textContent, { ...item.replacement, start: start - spans[index][0] });
+    return;
+  }
+
+  const properties = ensureChild(node, "pPr", node.firstChild);
+  switch (item.fix) {
+    case "reference-heading":
+      attributes(property(properties, "jc", paragraphPropertyOrder), { val: "center" });
+      for (const run of children(node, "r")) {
+        const runProperties = ensureChild(run, "rPr", run.firstChild);
+        attributes(property(runProperties, "b", runPropertyOrder), { val: "1" });
+      }
+      break;
+    case "reference-indent": {
+      const indent = property(properties, "ind", paragraphPropertyOrder);
+      const left = attr(indent, "start") !== undefined ? "start" : "left";
+      attributes(indent, { [left]: "720", leftChars: null, startChars: null, firstLine: null, firstLineChars: null,
+        hanging: "720", hangingChars: null });
+      break;
+    }
+    case "reference-spacing":
+      attributes(property(properties, "spacing", paragraphPropertyOrder), {
+        before: "0", after: "0", beforeAutospacing: "0", afterAutospacing: "0", beforeLines: "0", afterLines: "0"
+      });
+      break;
+    case "double-spacing":
+      attributes(property(properties, "spacing", paragraphPropertyOrder), { line: "480", lineRule: "auto" });
+      break;
+    case "alignment":
+      attributes(property(properties, "jc", paragraphPropertyOrder), { val: "left" });
+      break;
+    default:
+      throw new Error("This finding requires manual review.");
+  }
+}
+
+export function applyDocxFixes(bytes, findings) {
+  const { parts, root, styles, readOnly } = readArchive(bytes, true);
+  if (readOnly) throw new Error("This document is protected or digitally signed. Open an editable copy in Word.");
+  const locations = { paragraphs: [], sections: [] };
+  const model = readDocument(root, styles, locations);
+  for (const item of findings) {
+    if (item.fix === "margins") {
+      const margins = child(locations.sections[item.section], "pgMar");
+      if (!margins) throw new Error("This section’s margins could not be located.");
+      attributes(margins, { top: "1440", right: "1440", bottom: "1440", left: "1440" });
+    } else {
+      if (!model.paragraphs[item.paragraph]?.canFormat) throw new Error("This paragraph requires editing in Word.");
+      updateParagraph(locations.paragraphs[item.paragraph], item);
+    }
+  }
+  parts["word/document.xml"] = new TextEncoder().encode(new XMLSerializer().serializeToString(root));
+  const revised = zipSync(parts, { level: 6 });
+  if (revised.byteLength > maxDocxBytes) throw new Error("The revised file exceeds 25 MB. Apply changes in Word.");
+  return { bytes: revised, model: readDocument(root, styles) };
 }
 
 export function parseFlatOoxml(text) {

@@ -1,6 +1,6 @@
-import { analyze, paragraphsFromText } from "../core/apa.mjs";
-import { maxDocxBytes, parseDocx } from "../core/ooxml.mjs";
-import { actOnWordParagraph, readWordDocument } from "./word.mjs";
+import { analyze, applyTextFixes, fixLabels, paragraphsFromText } from "../core/apa.mjs";
+import { applyDocxFixes, maxDocxBytes, parseDocx } from "../core/ooxml.mjs";
+import { applyWordFixes, canApplyWordFix, readWordDocument, selectWordParagraph } from "./word.mjs";
 
 const mode = document.body.dataset.mode;
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), element => [element.id, element]));
@@ -28,6 +28,11 @@ const profileChecklist = {
 let current;
 let origin;
 let report;
+let docx;
+let previous;
+let revisedText = false;
+let downloadUrl;
+let bulk = [];
 let busy = false;
 let shown = 0;
 const batchSize = 40;
@@ -53,6 +58,9 @@ function setBusy(value) {
   ui.file.disabled = value;
   ui.selection.disabled = value;
   ui.copy.disabled = value;
+  ui["apply-all"].disabled = value;
+  ui["undo-fix"].disabled = value;
+  ui["copy-text"].disabled = value;
   for (const button of ui.findings.querySelectorAll("button")) button.disabled = value;
 }
 
@@ -60,8 +68,35 @@ function invalidate() {
   current = undefined;
   origin = undefined;
   report = undefined;
+  docx = undefined;
+  previous = undefined;
+  revisedText = false;
+  clearDownload();
   ui.report.hidden = true;
   setStatus("");
+}
+
+function clearDownload() {
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = undefined;
+  ui["download-docx"].removeAttribute("href");
+}
+
+function canApply(item) {
+  if (!item.fix || current.readOnly) return false;
+  if (origin === "text") return Boolean(item.replacement);
+  if (origin === "word") return canApplyWordFix(current, item);
+  return item.section !== undefined || current.paragraphs[item.paragraph]?.canFormat;
+}
+
+function updateFixActions() {
+  bulk = report.findings.filter(item => canApply(item) && (origin !== "word" || !item.replacement));
+  ui["apply-all"].hidden = bulk.length < 2;
+  ui["apply-all"].textContent = "Apply " + bulk.length + (origin === "word" ? " formatting fixes" : " available fixes");
+  ui["undo-fix"].hidden = !previous;
+  ui["copy-text"].hidden = !revisedText || origin !== "text";
+  ui["download-docx"].hidden = !downloadUrl || origin !== "file";
+  ui["fix-actions"].hidden = [...ui["fix-actions"].children].every(control => control.hidden);
 }
 
 function updateReport(model, modelOrigin) {
@@ -81,6 +116,7 @@ function updateReport(model, modelOrigin) {
     "Verify quotations, citation completeness, and source details against the original works."
   ].map(text => element("li", text)));
   ui.report.hidden = false;
+  updateFixActions();
   appendFindings();
 
   if (!report.paragraphCount) {
@@ -89,6 +125,8 @@ function updateReport(model, modelOrigin) {
     setStatus("Word provided body formatting. Verify page margins manually.");
   } else if (!model.formatted) {
     setStatus("Plain text check complete. Open a .docx for layout checks.");
+  } else if (model.readOnly) {
+    setStatus("This document is protected or digitally signed. You can review its findings here.");
   } else {
     setStatus("Document check complete.");
   }
@@ -103,18 +141,25 @@ function makeFinding(item) {
     element("p", item.guidance)
   );
   if (item.excerpt) row.append(element("blockquote", item.excerpt));
+  if (item.replacement) {
+    const { before, after } = item.replacement;
+    row.append(element("p", "“" + before.trimEnd() + "” → “" + after + "”"));
+  }
   const controls = element("div", "", "finding-actions");
   if (item.paragraph !== undefined && origin === "word") {
     const find = element("button", "Find in Word");
     find.type = "button";
-    find.addEventListener("click", () => wordAction(item, false));
+    find.addEventListener("click", () => work(async () => {
+      await selectWordParagraph(current, item);
+      setStatus("Paragraph selected in Word.");
+    }));
     controls.append(find);
-    if (item.fix) {
-      const apply = element("button", item.fix === "reference-indent" ? "Apply hanging indent" : "Center and bold");
-      apply.type = "button";
-      apply.addEventListener("click", () => wordAction(item, true));
-      controls.append(apply);
-    }
+  }
+  if (canApply(item)) {
+    const apply = element("button", fixLabels[item.fix]);
+    apply.type = "button";
+    apply.addEventListener("click", () => applyFixes([item]));
+    controls.append(apply);
   }
   const link = element("a", "APA guidance ↗");
   link.href = item.source;
@@ -149,18 +194,71 @@ async function work(action) {
   }
 }
 
-function wordAction(item, fix) {
+function setDocxDownload() {
+  clearDownload();
+  if (!docx.revised) return;
+  downloadUrl = URL.createObjectURL(new Blob([docx.bytes], {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  }));
+  ui["download-docx"].href = downloadUrl;
+  ui["download-docx"].download = docx.name.replace(/\.docx$/iu, "-APA7.docx");
+}
+
+function applyFixes(items) {
   return work(async () => {
-    await actOnWordParagraph(current, item, fix);
-    if (fix) {
+    const message = items.length === 1 ? "Applied 1 fix." : "Applied " + items.length + " fixes.";
+    if (origin === "word") {
+      const fresh = await readWordDocument();
+      if (fresh.readOnly || JSON.stringify(fresh.paragraphs) !== JSON.stringify(current.paragraphs)
+        || JSON.stringify(fresh.sections) !== JSON.stringify(current.sections)) {
+        updateReport(fresh, "word");
+        throw new Error("The document changed. Review the updated findings before applying fixes.");
+      }
+      await applyWordFixes(fresh, items);
       invalidate();
-      updateReport(await readWordDocument(), "word");
-      setStatus("Formatting updated. Results refreshed.");
+      const updated = await readWordDocument();
+      const remaining = analyze(updated, ui.profile.value).findings;
+      const unresolved = items.some(item => remaining.some(result =>
+        result.id === item.id && result.paragraph === item.paragraph && result.section === item.section));
+      updateReport(updated, "word");
+      setStatus(unresolved ? "Word still reports a selected issue. Review the updated results." : message + " Use Word’s Undo to reverse the edit.", unresolved);
+    } else if (origin === "file") {
+      const revised = applyDocxFixes(docx.bytes, items);
+      previous = { docx, current };
+      docx = { ...docx, bytes: revised.bytes, revised: true };
+      setDocxDownload();
+      updateReport(revised.model, "file");
+      setStatus(message + " Download the revised copy to save it.");
     } else {
-      setStatus("Paragraph selected in Word.");
+      const text = applyTextFixes(ui.draft.value, items);
+      previous = { text: ui.draft.value, revisedText };
+      ui.draft.value = text;
+      revisedText = true;
+      updateReport({ paragraphs: paragraphsFromText(text) }, "text");
+      setStatus(message + " Copy the revised text when you’re ready.");
     }
   });
 }
+
+ui["apply-all"].addEventListener("click", () => applyFixes(bulk));
+ui["undo-fix"].addEventListener("click", () => {
+  const saved = previous;
+  previous = undefined;
+  if (origin === "file") {
+    docx = saved.docx;
+    setDocxDownload();
+    updateReport(saved.current, "file");
+  } else {
+    ui.draft.value = saved.text;
+    revisedText = saved.revisedText;
+    updateReport({ paragraphs: paragraphsFromText(saved.text) }, "text");
+  }
+  setStatus("Last change undone.");
+});
+ui["copy-text"].addEventListener("click", () => work(async () => {
+  await navigator.clipboard.writeText(ui.draft.value);
+  setStatus("Revised text copied.");
+}));
 
 function selectedText(maxLength) {
   const focused = document.activeElement;
@@ -174,6 +272,7 @@ function selectedText(maxLength) {
 function checkText() {
   return work(() => {
     if (!ui.draft.value.trim()) throw new Error("Paste some paper text or open a .docx file to check.");
+    if (origin !== "text") invalidate();
     updateReport({ paragraphs: paragraphsFromText(ui.draft.value) }, "text");
   });
 }
@@ -193,7 +292,7 @@ ui.copy.addEventListener("click", () => work(async () => {
 
 if (mode === "word") {
   ui.scan.textContent = "Check Word document";
-  ui["input-help"].textContent = "Checks the active document. Review each finding before applying a formatting change.";
+  ui["input-help"].textContent = "Check the active document, then choose the fixes to apply in Word.";
   if (globalThis.Office) {
     Office.onReady(({ host }) => {
       if (host !== Office.HostType.Word || !Office.context.requirements.isSetSupported("WordApi", "1.1")) {
@@ -228,8 +327,11 @@ if (mode === "word") {
     void work(async () => {
       invalidate();
       if (!/\.docx$/iu.test(file.name) || file.size > maxDocxBytes) throw new Error("Choose a .docx file up to 25 MB.");
-      updateReport(parseDocx(new Uint8Array(await file.arrayBuffer())), "file");
-      setStatus("Checked " + file.name + ".");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const model = parseDocx(bytes);
+      docx = { bytes, name: file.name };
+      updateReport(model, "file");
+      if (!model.readOnly) setStatus("Checked " + file.name + ".");
     });
   });
   if (mode === "extension") {
@@ -251,6 +353,7 @@ if (mode === "word") {
       const selected = results.map(entry => entry.result).find(value => value?.trim());
       if (!selected) throw new Error("Select text on the page first. If it is inside a restricted editor, copy and paste it here.");
       const paragraphs = paragraphsFromText(selected);
+      invalidate();
       ui.draft.value = selected;
       updateReport({ paragraphs }, "text");
     }));
