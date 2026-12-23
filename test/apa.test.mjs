@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
-import { analyze, applyTextFixes, paragraphsFromText } from "../src/core/apa.mjs";
-import { applyDocxFixes, parseDocx, parseFlatOoxml } from "../src/core/ooxml.mjs";
+import { analyze, applyTextFixes, paragraphsFromText, planReferenceSort, sortTextReferences } from "../src/core/apa.mjs";
+import { applyDocxFixes, parseDocx, parseFlatOoxml, sortDocxReferences, sortReferenceRangeOoxml } from "../src/core/ooxml.mjs";
 import { practiceDocx } from "../scripts/practice.mjs";
 
 globalThis.DOMParser = DOMParser;
@@ -129,4 +129,64 @@ test("requires manual editing of linked DOI text and signed or protected DOCX fi
   parts["word/settings.xml"] = strToU8('<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
     + '<w:documentProtection w:enforcement="1"/></w:settings>');
   assert(parseDocx(zipSync(parts)).readOnly);
+});
+
+test("offers exact ampersand edits in parenthetical citations, preserving narrative and group names", () => {
+  const input = "Smith and Jones (2020) agree (see Smith and Jones, 2020; Chen and Yang, 2021, p. 4). "
+    + "The other source is (Research and Development, 2020).\nReferences\n"
+    + "Research and Development. (2020). A report. Press.";
+  const findings = check(input).findings.filter(item => item.fix === "citation-ampersand");
+  assert.equal(findings.length, 2);
+  assert.equal(findings[0].replacement.locator.text, "Smith and Jones, 2020");
+  const revised = applyTextFixes(input, findings);
+  assert.match(revised, /^Smith and Jones \(2020\) agree \(see Smith & Jones, 2020; Chen & Yang, 2021, p\. 4\)/);
+  assert(revised.includes("(Research and Development, 2020)"));
+});
+
+test("alphabetizes references, with author and date tie-breakers, without moving surrounding text", () => {
+  const input = [
+    "Body", "References", "Smith, J., & Lee, P. (2010). First. Press.",
+    "The annual report. (2015). Website.", "",
+    "Smith, J. (2020). A title. Press.", "Smith, J. (n.d.). Another title. Press.", "Appendix A", "Keep this"
+  ].join("\r\n");
+  const sorted = sortTextReferences(input);
+  assert.deepEqual(sorted.split("\r\n"), [
+    "Body", "References", "The annual report. (2015). Website.", "Smith, J. (n.d.). Another title. Press.", "",
+    "Smith, J. (2020). A title. Press.", "Smith, J., & Lee, P. (2010). First. Press.", "Appendix A", "Keep this"
+  ]);
+  assert.equal(planReferenceSort(paragraphsFromText(sorted)), undefined);
+  assert.equal(planReferenceSort(paragraphsFromText(input.replace("Website.", "Website.\nContinuation"))), undefined);
+});
+
+test("sorts DOCX paragraph markup, keeping each entry’s runs and package relationships", () => {
+  const parts = unzipSync(practiceDocx());
+  const xml = strFromU8(parts["word/document.xml"]).replace("Rivera, T. (2020). Practice and learning. Harbor Press.",
+    'Rivera, T. (2020). </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>Practice and learning</w:t></w:r><w:r><w:t>. Harbor Press.');
+  parts["word/document.xml"] = strToU8(xml);
+  const result = sortDocxReferences(zipSync(parts));
+  const updated = unzipSync(result.bytes);
+  const output = strFromU8(updated["word/document.xml"]);
+  assert(output.indexOf("Morgan, A.") < output.indexOf("Rivera, T."));
+  assert.match(output, /<w:i\/><\/w:rPr><w:t>Practice and learning<\/w:t>/);
+  assert.deepEqual(updated["word/_rels/document.xml.rels"], parts["word/_rels/document.xml.rels"]);
+  const entries = result.model.paragraphs.slice(-2).map(paragraph => paragraph.text);
+  const reversed = sortReferenceRangeOoxml(xml.replace(/<w:body>[\s\S]*?(?=<w:p><w:r><w:t xml:space="preserve">Rivera, T\.)/u, "<w:body>"),
+    [entries[1], entries[0]], [1, 0]);
+  assert(reversed.indexOf("Morgan, A.") < reversed.indexOf("Rivera, T."));
+});
+
+test("shows candidates from the existing list and suggests source details even with no list", () => {
+  const report = check("Rivera (2022) described the results (Morgan & Li, 2023).\nReferences\n"
+    + "Rivera, T. (2020). A similar report. Press.\nMorgan, A., & Lee, P. (2023). Another report. Press.");
+  const missing = report.findings.filter(item => item.id === "missing-reference");
+  assert.equal(missing.length, 2);
+  assert.deepEqual(missing[0].suggestion.names, ["Morgan", "Li"]);
+  assert.match(missing[0].suggestion.candidates[0].text, /Morgan, A\., & Lee, P\./);
+  assert.equal(missing[1].suggestion.date, "2022");
+  assert.match(missing[1].suggestion.candidates[0].text, /Rivera, T\. \(2020\)/);
+  const noList = check("Rivera (2022) described the results.").findings.find(item => item.id === "missing-reference");
+  assert.deepEqual(noList.suggestion, { authors: "Rivera", date: "2022", names: ["Rivera"], candidates: [] });
+  const typo = check("Rivra (2020) described the results.\nReferences\nRivera, T. (2020). A report. Press.")
+    .findings.find(item => item.id === "missing-reference");
+  assert.match(typo.suggestion.candidates[0].text, /Rivera, T\./);
 });

@@ -1,5 +1,5 @@
-import { planReferenceInsertion } from "../core/apa.mjs";
-import { maxDocxBytes, parseDocx, parseFlatOoxml, referenceOoxml } from "../core/ooxml.mjs";
+import { planReferenceInsertion, planReferenceSort } from "../core/apa.mjs";
+import { maxDocxBytes, parseDocx, parseFlatOoxml, referenceOoxml, sortReferenceRangeOoxml } from "../core/ooxml.mjs";
 
 async function officeResult(call) {
   return new Promise((resolve, reject) => call(result => {
@@ -82,6 +82,28 @@ export function selectWordParagraph(document, item) {
     const target = locateParagraphs(document, paragraphs.items)(item.paragraph);
     if (!target) throw new Error("Word could not uniquely locate this paragraph. Find it using the excerpt in the report.");
     target.select();
+    await context.sync();
+  });
+}
+
+export async function sortWordReferences() {
+  const document = await readWordDocument();
+  const plan = planReferenceSort(document.paragraphs);
+  if (!plan || document.readOnly) throw new Error("An editable reference list with one paragraph per entry is needed to sort.");
+  return Word.run(async context => {
+    const paragraphs = context.document.body.paragraphs;
+    paragraphs.load("items/text");
+    await context.sync();
+    const locate = locateParagraphs(document, paragraphs.items);
+    const first = locate(plan.slots[0]);
+    const last = locate(plan.slots.at(-1));
+    if (!first || !last) throw new Error("Word could not locate the reference list. Run the check again.");
+    const range = first.getRange(Word.RangeLocation.whole).expandTo(last.getRange(Word.RangeLocation.whole));
+    const xml = range.getOoxml();
+    await context.sync();
+    const expected = plan.slots.map(key => document.paragraphs[key].text.trim());
+    const order = plan.ordered.map(key => plan.slots.indexOf(key));
+    range.insertOoxml(sortReferenceRangeOoxml(xml.value, expected, order), Word.InsertLocation.replace);
     await context.sync();
   });
 }
@@ -180,12 +202,24 @@ export function applyWordFixes(document, findings) {
     }
 
     const replacements = changes.filter(({ item }) => item.replacement).map(({ target, item }) => {
-      const { before, after } = item.replacement;
-      const results = target.search(before, { matchCase: true });
+      const { before, after, locator } = item.replacement;
+      const results = target.search(locator?.text ?? before, { matchCase: true });
       results.load("items/text");
-      return { before, after, results };
+      return { before, after, locator, results, paragraph: document.paragraphs[item.paragraph] };
     });
     if (replacements.length) await context.sync();
+    for (const replacement of replacements) {
+      const { before, locator, results, paragraph } = replacement;
+      if (!locator) continue;
+      const occurrence = paragraph.text.slice(0, locator.start).split(locator.text).length - 1;
+      if (results.items.length !== paragraph.text.split(locator.text).length - 1
+        || results.items[occurrence]?.text !== locator.text) {
+        throw new Error("Word could not locate this citation. Run the check again.");
+      }
+      replacement.results = results.items[occurrence].search(before, { matchCase: true, matchWholeWord: true });
+      replacement.results.load("items/text");
+    }
+    if (replacements.some(item => item.locator)) await context.sync();
     if (replacements.some(({ before, results }) => results.items.length !== 1 || results.items[0].text !== before)) {
       throw new Error("Word could not uniquely locate the text to replace. Edit this finding manually.");
     }

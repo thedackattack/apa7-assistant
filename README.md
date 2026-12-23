@@ -39,6 +39,10 @@ Open **Add a reference**, choose **Journal article**, **Book**, or **Webpage**, 
 
 The checker creates a **References** section when needed and can add more entries to the same list. In Word and DOCX copies, new entries use italics where needed, double line spacing, and a half-inch hanging indent. In the browser, use **Copy revised text** or **Download revised .docx** to take the updated draft with you. [APA Style reference examples](https://apastyle.apa.org/style-grammar-guidelines/references/examples/)
 
+- **Replace and with &** changes the connector in a recognized two-author parenthetical citation. Word and DOCX offer the edit for text they can safely replace.
+- **Alphabetize references** sorts an out-of-order list with one recognizable entry per paragraph or pasted line. Sort field-managed bibliographies in your citation manager. In Word, the button requires WordApi 1.3.
+- **Start reference** uses the author and date information available in the citation. The report can show possible matches from the current reference list. Verify the source and fill in any missing information before adding it.
+
 ## Run both from source
 
 Install Node.js 22.13 or newer, then run:

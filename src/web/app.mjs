@@ -1,7 +1,7 @@
-import { analyze, applyTextFixes, fixLabels, insertTextReference, paragraphsFromText } from "../core/apa.mjs";
-import { addDocxReference, applyDocxFixes, maxDocxBytes, parseDocx } from "../core/ooxml.mjs";
+import { analyze, applyTextFixes, fixLabels, insertTextReference, paragraphsFromText, planReferenceSort, sortTextReferences } from "../core/apa.mjs";
+import { addDocxReference, applyDocxFixes, maxDocxBytes, parseDocx, sortDocxReferences } from "../core/ooxml.mjs";
 import { formatReference } from "../core/references.mjs";
-import { addWordReference, applyWordFixes, canApplyWordFix, readWordDocument, selectWordParagraph } from "./word.mjs";
+import { addWordReference, applyWordFixes, canApplyWordFix, readWordDocument, selectWordParagraph, sortWordReferences } from "./word.mjs";
 
 const mode = document.body.dataset.mode;
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), element => [element.id, element]));
@@ -65,6 +65,7 @@ function setBusy(value) {
   ui.copy.disabled = value;
   ui.more.disabled = value;
   ui["apply-all"].disabled = value;
+  ui["sort-references"].disabled = value;
   ui["undo-fix"].disabled = value;
   ui["copy-text"].disabled = value;
   ui["reference-fields"].disabled = value;
@@ -81,6 +82,7 @@ function invalidate() {
   revisedText = false;
   clearDownload();
   ui.report.hidden = true;
+  ui["reference-context"].hidden = true;
   updateReferenceDestination();
   setStatus("");
 }
@@ -102,6 +104,8 @@ function updateFixActions() {
   bulk = report.findings.filter(item => canApply(item) && (origin !== "word" || !item.replacement));
   ui["apply-all"].hidden = bulk.length < 2;
   ui["apply-all"].textContent = "Apply " + bulk.length + (origin === "word" ? " formatting fixes" : " available fixes");
+  const canSort = origin !== "word" || Office.context.requirements.isSetSupported("WordApi", "1.3");
+  ui["sort-references"].hidden = !canSort || current.readOnly || !planReferenceSort(current.paragraphs);
   ui["undo-fix"].hidden = !previous;
   ui["copy-text"].hidden = !revisedText || origin !== "text";
   ui["download-docx"].hidden = !downloadUrl || origin !== "file";
@@ -178,6 +182,12 @@ function makeFinding(item) {
     element("p", item.guidance)
   );
   if (item.excerpt) row.append(element("blockquote", item.excerpt));
+  if (item.suggestion?.candidates.length) {
+    row.append(element("p", "Possible matches in the reference list"));
+    for (const candidate of item.suggestion.candidates) {
+      row.append(element("blockquote", candidate.label + " · " + candidate.text.slice(0, 280)));
+    }
+  }
   if (item.replacement) {
     const { before, after } = item.replacement;
     row.append(element("p", "“" + before.trimEnd() + "” → “" + after + "”"));
@@ -197,6 +207,12 @@ function makeFinding(item) {
     apply.type = "button";
     apply.addEventListener("click", () => applyFixes([item]));
     controls.append(apply);
+  }
+  if (item.suggestion) {
+    const start = element("button", "Start reference");
+    start.type = "button";
+    start.addEventListener("click", () => openReferenceBuilder(item.suggestion));
+    controls.append(start);
   }
   if (reviewKeys.has(item)) {
     const confirm = element("button", "Mark reviewed", "mark-reviewed");
@@ -282,12 +298,15 @@ function applyFixes(items) {
         updateReport(fresh, "word");
         throw new Error("The document changed. Review the updated findings before applying fixes.");
       }
+      const before = report.findings;
       await applyWordFixes(fresh, items);
       invalidate();
       const updated = await readWordDocument();
       const remaining = analyze(updated, ui.profile.value).findings;
-      const unresolved = items.some(item => remaining.some(result =>
-        result.id === item.id && result.paragraph === item.paragraph && result.section === item.section));
+      const unresolved = items.some(item => {
+        const same = result => result.id === item.id && result.paragraph === item.paragraph && result.section === item.section;
+        return item.replacement ? remaining.filter(same).length >= before.filter(same).length : remaining.some(same);
+      });
       updateReport(updated, "word");
       setStatus(unresolved ? "Word still reports a selected issue. Review the updated results." : message + " Use Word’s Undo to reverse the edit.", unresolved);
     } else if (origin === "file") {
@@ -299,6 +318,20 @@ function applyFixes(items) {
     }
   });
 }
+
+ui["sort-references"].addEventListener("click", () => work(async () => {
+  if (origin === "word") {
+    await sortWordReferences();
+    updateReport(await readWordDocument(), "word");
+    setStatus("References alphabetized. Use Word’s Undo to reverse the edit.");
+  } else if (origin === "file") {
+    showRevisedCopy(sortDocxReferences(docx.bytes));
+    setStatus("References alphabetized. Download the revised copy to save it.");
+  } else {
+    showRevisedDraft(sortTextReferences(ui.draft.value));
+    setStatus("References alphabetized.");
+  }
+}));
 
 function updateReferenceDestination() {
   ui["reference-submit"].textContent = mode === "word" ? "Add to Word"
@@ -339,10 +372,26 @@ function updateReferenceFields() {
   updateReferencePreview();
 }
 
-ui["reference-open"].addEventListener("click", () => {
+function openReferenceBuilder(suggestion) {
+  if (busy) return;
   ui["reference-builder"].open = true;
+  const context = ui["reference-context"];
+  context.hidden = !suggestion;
+  if (suggestion) {
+    context.textContent = "The citation gives " + suggestion.authors + ", " + suggestion.date
+      + ". Verify the full author list, publication date, title, and source before adding the entry.";
+    if (!ui["reference-authors"].value && suggestion.names.length) {
+      ui["reference-authors"].value = suggestion.names.map(name => name + ", ").join("\n");
+    }
+    if (!ui["reference-date"].value && /^(?:\d{4}[a-z]?|n\.d\.(?:-[a-z])?)$/iu.test(suggestion.date)) {
+      ui["reference-date"].value = suggestion.date;
+    }
+    updateReferencePreview();
+  }
   ui["reference-type"].focus();
-});
+}
+
+ui["reference-open"].addEventListener("click", () => openReferenceBuilder());
 ui["reference-type"].addEventListener("change", updateReferenceFields);
 ui["reference-form"].addEventListener("input", updateReferencePreview);
 ui["reference-copy"].addEventListener("click", () => work(async () => {
@@ -367,6 +416,7 @@ ui["reference-form"].addEventListener("submit", event => {
       setStatus(origin === "file" ? "Reference added. Download the revised copy to save it." : "Reference added.");
       ui["reference-form"].reset();
       ui["reference-type"].value = fields.type;
+      ui["reference-context"].hidden = true;
     } catch (error) {
       ui["reference-error"].textContent = error.message;
       setStatus("");

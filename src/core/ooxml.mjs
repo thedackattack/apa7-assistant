@@ -1,5 +1,5 @@
 import { unzipSync, zipSync } from "fflate";
-import { planReferenceInsertion, replaceText } from "./apa.mjs";
+import { planReferenceInsertion, planReferenceSort, replaceText } from "./apa.mjs";
 
 export const maxDocxBytes = 25 * 1024 * 1024;
 const maxXmlBytes = 12 * 1024 * 1024;
@@ -142,6 +142,19 @@ function textSpans(textNodes) {
   });
 }
 
+function canMoveParagraph(node) {
+  if (child(child(node, "pPr"), "sectPr") || node.getElementsByTagNameNS(node.namespaceURI, "rPrChange").length) return false;
+  const elements = parent => Array.from(parent.childNodes).filter(element => element.nodeType === 1);
+  const allowedRuns = run => elements(run).every(element =>
+    isWord(element) && ["rPr", "t", "tab", "noBreakHyphen", "softHyphen"].includes(element.localName));
+  return elements(node).every(element => {
+    if (!isWord(element)) return false;
+    if (element.localName === "r") return allowedRuns(element);
+    if (element.localName === "hyperlink") return elements(element).every(run => isWord(run) && run.localName === "r" && allowedRuns(run));
+    return ["pPr", "proofErr"].includes(element.localName);
+  });
+}
+
 function readDocument(document, stylesRoot, locations = { paragraphs: [], sections: [] }) {
   const body = child(document, "body");
   if (!body) throw new Error("No Word document body was found.");
@@ -171,6 +184,7 @@ function readDocument(document, stylesRoot, locations = { paragraphs: [], sectio
     locations.paragraphs.push(node);
     paragraphs.push({
       key, label: "Paragraph " + (key + 1), text, format, editableText, canFormat,
+      canReorder: canFormat && canMoveParagraph(node),
       isDisplay: /^(?:caption|tabletext|figuretext|equation)$/iu.test(styleId ?? "")
     });
     readSection(child(properties, "sectPr"));
@@ -298,7 +312,8 @@ function editDocx(bytes, update) {
 
 export function applyDocxFixes(bytes, findings) {
   return editDocx(bytes, (_root, model, locations) => {
-    for (const item of findings) {
+    const ordered = [...findings].sort((first, second) => (second.replacement?.start ?? -1) - (first.replacement?.start ?? -1));
+    for (const item of ordered) {
       if (item.fix === "margins") {
         const margins = child(locations.sections[item.section], "pgMar");
         if (!margins) throw new Error("This section’s margins could not be located.");
@@ -308,6 +323,34 @@ export function applyDocxFixes(bytes, findings) {
         updateParagraph(locations.paragraphs[item.paragraph], item);
       }
     }
+  });
+}
+
+function reorderParagraphs(root, locations, plan) {
+  const body = child(root, "body");
+  const original = plan.slots.map(index => locations.paragraphs[index]);
+  const last = original.at(-1);
+  for (let node = original[0]; node && node !== last; node = node.nextElementSibling) {
+    if (!isWord(node) || node.localName !== "p" || !canMoveParagraph(node)) {
+      throw new Error("The reference list contains a table, field, or section break. Sort this list manually in Word.");
+    }
+  }
+  if (original.some(node => node.parentNode !== body || !canMoveParagraph(node))) {
+    throw new Error("The reference list contains linked fields or other protected content. Sort this list manually in Word.");
+  }
+  const markers = original.map(node => {
+    const marker = root.ownerDocument.createComment("");
+    body.replaceChild(marker, node);
+    return marker;
+  });
+  plan.ordered.forEach((key, index) => body.replaceChild(locations.paragraphs[key], markers[index]));
+}
+
+export function sortDocxReferences(bytes) {
+  return editDocx(bytes, (root, model, locations) => {
+    const plan = planReferenceSort(model.paragraphs);
+    if (!plan) throw new Error("This reference list cannot be sorted automatically. Use one paragraph per entry.");
+    reorderParagraphs(root, locations, plan);
   });
 }
 
@@ -352,15 +395,37 @@ export function referenceOoxml(reference, plan) {
     + "</w:document></pkg:xmlData></pkg:part></pkg:package>";
 }
 
-export function parseFlatOoxml(text) {
+function flatDocument(text) {
   if (text.length > maxDocxBytes) throw new Error("The Word snapshot is too large. Try checking a shorter copy.");
   const root = xml(text);
-  if (isWord(root)) return readDocument(root);
+  if (isWord(root)) return { root, document: root };
   const parts = Array.from(root.childNodes).filter(node => node.namespaceURI === packageNamespace && node.localName === "part");
   const readPart = name => {
     const part = parts.find(node => node.getAttributeNS(packageNamespace, "name") === name);
     const data = Array.from(part?.childNodes ?? []).find(node => node.namespaceURI === packageNamespace && node.localName === "xmlData");
     return children(data)[0];
   };
-  return readDocument(readPart("/word/document.xml"), readPart("/word/styles.xml"));
+  return { root, document: readPart("/word/document.xml"), styles: readPart("/word/styles.xml") };
+}
+
+export function parseFlatOoxml(text) {
+  const { document, styles } = flatDocument(text);
+  return readDocument(document, styles);
+}
+
+export function sortReferenceRangeOoxml(text, expected, order) {
+  const { root, document, styles } = flatDocument(text);
+  const locations = { paragraphs: [], sections: [] };
+  const model = readDocument(document, styles, locations);
+  const entries = model.paragraphs.filter(paragraph => paragraph.text.trim());
+  if (entries.length !== expected.length || entries.some((entry, index) => entry.text.trim() !== expected[index])) {
+    throw new Error("Word’s selected references changed. Run the check again before sorting.");
+  }
+  const slots = entries.map(entry => entry.key);
+  const body = child(document, "body");
+  if (children(body).some(node => !["p", "sectPr"].includes(node.localName))) {
+    throw new Error("Word selected extra content with the reference list. Sort this list manually.");
+  }
+  reorderParagraphs(document, locations, { slots, ordered: order.map(index => slots[index]) });
+  return new XMLSerializer().serializeToString(root);
 }

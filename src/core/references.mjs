@@ -35,15 +35,16 @@ function byline(authors) {
 }
 
 function publicationDate(value, webpage) {
-  if (!value || /^n\.d\.$/iu.test(value)) return "n.d.";
-  const date = value.match(/^([12]\d{3})(?:-(\d\d)(?:-(\d\d))?)?$/u);
+  if (!value) return "n.d.";
+  if (/^n\.d\.(?:-[a-z])?$/iu.test(value)) return value.toLowerCase();
+  const date = value.match(/^([12]\d{3}[a-z]?)(?:-(\d\d)(?:-(\d\d))?)?$/u);
   if (!date || (!webpage && date[2])) {
     throw new Error(webpage ? "Enter a date as YYYY, YYYY-MM, or YYYY-MM-DD." : "Enter the four-digit publication year.");
   }
   const [, year, month, day] = date;
   if (!month) return year;
   const monthName = months[Number(month) - 1];
-  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  const lastDay = new Date(Date.UTC(Number.parseInt(year, 10), Number(month), 0)).getUTCDate();
   if (!monthName || (day && (Number(day) < 1 || Number(day) > lastDay))) {
     throw new Error("Enter a valid publication date.");
   }
