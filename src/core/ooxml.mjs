@@ -1,5 +1,5 @@
 import { unzipSync, zipSync } from "fflate";
-import { replaceText } from "./apa.mjs";
+import { planReferenceInsertion, replaceText } from "./apa.mjs";
 
 export const maxDocxBytes = 25 * 1024 * 1024;
 const maxXmlBytes = 12 * 1024 * 1024;
@@ -284,25 +284,72 @@ function updateParagraph(node, item) {
   }
 }
 
-export function applyDocxFixes(bytes, findings) {
+function editDocx(bytes, update) {
   const { parts, root, styles, readOnly } = readArchive(bytes, true);
   if (readOnly) throw new Error("This document is protected or digitally signed. Open an editable copy in Word.");
   const locations = { paragraphs: [], sections: [] };
   const model = readDocument(root, styles, locations);
-  for (const item of findings) {
-    if (item.fix === "margins") {
-      const margins = child(locations.sections[item.section], "pgMar");
-      if (!margins) throw new Error("This section’s margins could not be located.");
-      attributes(margins, { top: "1440", right: "1440", bottom: "1440", left: "1440" });
-    } else {
-      if (!model.paragraphs[item.paragraph]?.canFormat) throw new Error("This paragraph requires editing in Word.");
-      updateParagraph(locations.paragraphs[item.paragraph], item);
-    }
-  }
+  update(root, model, locations);
   parts["word/document.xml"] = new TextEncoder().encode(new XMLSerializer().serializeToString(root));
   const revised = zipSync(parts, { level: 6 });
   if (revised.byteLength > maxDocxBytes) throw new Error("The revised file exceeds 25 MB. Apply changes in Word.");
   return { bytes: revised, model: readDocument(root, styles) };
+}
+
+export function applyDocxFixes(bytes, findings) {
+  return editDocx(bytes, (_root, model, locations) => {
+    for (const item of findings) {
+      if (item.fix === "margins") {
+        const margins = child(locations.sections[item.section], "pgMar");
+        if (!margins) throw new Error("This section’s margins could not be located.");
+        attributes(margins, { top: "1440", right: "1440", bottom: "1440", left: "1440" });
+      } else {
+        if (!model.paragraphs[item.paragraph]?.canFormat) throw new Error("This paragraph requires editing in Word.");
+        updateParagraph(locations.paragraphs[item.paragraph], item);
+      }
+    }
+  });
+}
+
+function referenceMarkup(reference, plan, namespace = transitional) {
+  const spacing = '<w:spacing w:before="0" w:after="0" w:beforeAutospacing="0" w:afterAutospacing="0" w:line="480" w:lineRule="auto"/>';
+  const heading = plan.heading ? "<w:p><w:pPr><w:keepNext/>" + (plan.pageBreak ? "<w:pageBreakBefore/>" : "")
+    + spacing + '<w:ind w:left="0" w:firstLine="0"/><w:jc w:val="center"/></w:pPr>'
+    + "<w:r><w:rPr><w:b/></w:rPr><w:t>References</w:t></w:r></w:p>" : "";
+  const runs = reference.segments.map(({ text, italic }) => {
+    const escaped = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    return '<w:r><w:rPr><w:b w:val="0"/><w:i w:val="' + (italic ? "1" : "0")
+      + '"/></w:rPr><w:t xml:space="preserve">' + escaped + "</w:t></w:r>";
+  }).join("");
+  return '<w:body xmlns:w="' + namespace + '">' + heading + "<w:p><w:pPr>" + spacing
+    + '<w:ind w:left="720" w:hanging="720"/><w:jc w:val="left"/></w:pPr>' + runs + "</w:p></w:body>";
+}
+
+export function addDocxReference(bytes, reference) {
+  return editDocx(bytes, (root, model, locations) => {
+    const body = child(root, "body");
+    const plan = planReferenceInsertion(model.paragraphs, reference);
+    const key = plan.before ?? plan.after;
+    const anchor = locations.paragraphs[key];
+    if (anchor && anchor.parentNode !== body) {
+      throw new Error("The reference location is inside a content control. Add the entry in Word.");
+    }
+    const before = anchor ? (plan.before !== undefined ? anchor : anchor.nextSibling) : child(body, "sectPr");
+    for (const node of children(xml(referenceMarkup(reference, plan, root.namespaceURI)), "p")) {
+      body.insertBefore(root.ownerDocument.importNode(node, true), before ?? null);
+    }
+  });
+}
+
+export function referenceOoxml(reference, plan) {
+  return '<pkg:package xmlns:pkg="' + packageNamespace + '">'
+    + '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">'
+    + '<pkg:xmlData><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+    + '</Relationships></pkg:xmlData></pkg:part>'
+    + '<pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">'
+    + '<pkg:xmlData><w:document xmlns:w="' + transitional + '">' + referenceMarkup(reference, plan)
+    + "</w:document></pkg:xmlData></pkg:part></pkg:package>";
 }
 
 export function parseFlatOoxml(text) {

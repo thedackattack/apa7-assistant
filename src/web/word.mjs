@@ -1,4 +1,5 @@
-import { maxDocxBytes, parseDocx, parseFlatOoxml } from "../core/ooxml.mjs";
+import { planReferenceInsertion } from "../core/apa.mjs";
+import { maxDocxBytes, parseDocx, parseFlatOoxml, referenceOoxml } from "../core/ooxml.mjs";
 
 async function officeResult(call) {
   return new Promise((resolve, reject) => call(result => {
@@ -81,6 +82,31 @@ export function selectWordParagraph(document, item) {
     const target = locateParagraphs(document, paragraphs.items)(item.paragraph);
     if (!target) throw new Error("Word could not uniquely locate this paragraph. Find it using the excerpt in the report.");
     target.select();
+    await context.sync();
+  });
+}
+
+export async function addWordReference(reference) {
+  const document = await readWordDocument();
+  if (document.readOnly) throw new Error("Open an editable copy to add a reference.");
+  const plan = planReferenceInsertion(document.paragraphs, reference);
+  const markup = referenceOoxml(reference, plan);
+  const key = plan.before ?? plan.after;
+  return Word.run(async context => {
+    const body = context.document.body;
+    if (key === undefined) {
+      body.insertOoxml(markup, Word.InsertLocation.end);
+    } else {
+      const paragraphs = body.paragraphs;
+      paragraphs.load("items/text");
+      await context.sync();
+      const target = locateParagraphs(document, paragraphs.items)(key);
+      if (!target || !document.paragraphs[key].canFormat) {
+        throw new Error("Word could not locate an editable place for this reference. You can copy the preview into the document.");
+      }
+      const location = plan.before === undefined ? Word.InsertLocation.after : Word.InsertLocation.before;
+      target.getRange(Word.RangeLocation.whole).insertOoxml(markup, location);
+    }
     await context.sync();
   });
 }

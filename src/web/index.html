@@ -46,6 +46,61 @@
       </div>
       <p id="input-help" class="hint"></p>
       <p id="status" role="status" class="status"></p>
+      <details id="reference-builder" class="reference-builder">
+        <summary>Add a reference</summary>
+        <form id="reference-form">
+          <fieldset id="reference-fields">
+            <label for="reference-type">Source type</label>
+            <select id="reference-type" name="type">
+              <option value="journal">Journal article</option>
+              <option value="book">Book</option>
+              <option value="webpage">Webpage</option>
+            </select>
+
+            <label for="reference-authors">Authors</label>
+            <p id="reference-authors-help" class="hint">Use one author per line. Enter an individual as Last name, First name, or enter an organization’s full name. Start with “Organization:” if the name contains a comma. Leave blank if no author is credited.</p>
+            <textarea id="reference-authors" name="authors" rows="2" maxlength="3500" aria-describedby="reference-authors-help"></textarea>
+
+            <label id="reference-date-label" for="reference-date">Publication year</label>
+            <input id="reference-date" name="date" maxlength="10" placeholder="2024">
+            <p class="hint">Leave the date blank if the source has no date.</p>
+
+            <label for="reference-title">Title</label>
+            <input id="reference-title" name="title" maxlength="600" required aria-describedby="reference-title-help">
+            <p id="reference-title-help" class="hint">Use sentence case for the work’s title. Keep proper names capitalized.</p>
+
+            <label id="reference-source-label" for="reference-source">Journal name</label>
+            <input id="reference-source" name="source" maxlength="350" required>
+
+            <div id="reference-journal-fields" class="reference-journal-fields">
+              <label for="reference-volume">Volume
+                <input id="reference-volume" name="volume" maxlength="20">
+              </label>
+              <label for="reference-issue">Issue
+                <input id="reference-issue" name="issue" maxlength="20">
+              </label>
+              <label for="reference-pages">Pages or article number
+                <input id="reference-pages" name="pages" maxlength="50" placeholder="24–36 or Article e123">
+              </label>
+            </div>
+            <div id="reference-book-fields" hidden>
+              <label for="reference-edition">Edition (optional)</label>
+              <input id="reference-edition" name="edition" maxlength="60" placeholder="2nd ed.">
+            </div>
+            <label id="reference-link-label" for="reference-link">DOI or URL (optional)</label>
+            <input id="reference-link" name="link" maxlength="2048" inputmode="url">
+            <div id="reference-preview" class="reference-preview" hidden>
+              <h3>Preview</h3>
+              <p id="reference-preview-text"></p>
+            </div>
+            <p id="reference-error" role="alert" class="status" data-error="true"></p>
+            <div class="actions">
+              <button id="reference-submit" class="primary" type="submit">Add to draft</button>
+              <button id="reference-copy" type="button" disabled>Copy reference</button>
+            </div>
+          </fieldset>
+        </form>
+      </details>
     </section>
 
     <section id="report" class="report" aria-labelledby="report-title" hidden>
@@ -56,6 +111,10 @@
         </div>
         <button id="copy" type="button">Copy report</button>
       </div>
+      <p id="reference-empty" class="reference-empty" hidden>
+        Add the sources you used to start your reference list.
+        <button id="reference-open" type="button">Add a reference</button>
+      </p>
       <div class="summary" aria-label="Findings summary">
         <div><strong id="fix-count">0</strong><span>Changes</span></div>
         <div><strong id="review-count">0</strong><span>Review</span></div>

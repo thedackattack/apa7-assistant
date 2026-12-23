@@ -53,6 +53,56 @@ function normalizeAuthor(author) {
     .replace(/^[\s“”"]+|[\s“”".]+$/gu, "").replace(/\s+/gu, " ").toLowerCase();
 }
 
+function referenceAuthor(author) {
+  return author.match(/^(.+?),\s+\p{Lu}\./u)?.[1] ?? author;
+}
+
+function referenceSection(content) {
+  const index = content.findIndex(paragraph => referenceLabels.test(paragraph.text.trim()));
+  const heading = content[index];
+  const following = heading ? content.slice(index + 1) : [];
+  const boundary = following.findIndex(paragraph => endOfReferences.test(paragraph.text.trim()));
+  return { index, heading, entries: boundary === -1 ? following : following.slice(0, boundary) };
+}
+
+export function planReferenceInsertion(paragraphs, reference) {
+  const content = paragraphs.filter(paragraph => paragraph.text.trim());
+  const { heading, entries } = referenceSection(content);
+  if (entries.some(paragraph => paragraph.text.trim() === reference.text)) {
+    throw new Error("This reference is already in the list.");
+  }
+  if (!heading) {
+    const boundary = content.find(paragraph => /^(?:appendix(?: [a-z])?|footnotes)$/iu.test(paragraph.text.trim()));
+    return { before: boundary?.key, heading: true, pageBreak: Boolean(content.length && boundary !== content[0]) };
+  }
+  const author = normalizeAuthor(reference.sortAuthor);
+  const before = entries.find(paragraph => {
+    const existing = paragraph.text.trim().match(datedEntry);
+    return existing && normalizeAuthor(referenceAuthor(existing[1])).localeCompare(author, "en") > 0;
+  });
+  return before ? { before: before.key } : { after: (entries.at(-1) ?? heading).key };
+}
+
+export function insertTextReference(text, reference) {
+  const plan = planReferenceInsertion(paragraphsFromText(text), reference);
+  const newline = text.match(/\r\n?|\n/u)?.[0] ?? "\n";
+  const lines = text ? text.split(/\r\n?|\n/u) : [];
+  const newLines = plan.heading ? ["References", reference.text] : [reference.text];
+  if (plan.before !== undefined) {
+    if (plan.heading) {
+      if (lines[plan.before - 1]?.trim()) newLines.unshift("");
+      newLines.push("");
+    }
+    lines.splice(plan.before, 0, ...newLines);
+  } else if (plan.after !== undefined) {
+    lines.splice(plan.after + 1, 0, ...newLines);
+  } else {
+    if (lines.at(-1)?.trim()) lines.push("");
+    lines.push(...newLines);
+  }
+  return lines.join(newline);
+}
+
 function makeKey(author, date) {
   return normalizeAuthor(author) + "|" + date.toLowerCase();
 }
@@ -111,7 +161,7 @@ function inspectReferences(report, heading, entries, citations, excerptOnly) {
     const text = paragraph.text.trim();
     const entry = text.match(datedEntry);
     if (entry) {
-      const author = entry[1].match(/^(.+?),\s+\p{Lu}\./u)?.[1] ?? entry[1];
+      const author = referenceAuthor(entry[1]);
       const sortKey = normalizeAuthor(author);
       if (previousAuthor && previousAuthor.localeCompare(sortKey, "en") > 0) {
         finding(report, "reference-order", "review", "Review alphabetical order",
@@ -211,8 +261,8 @@ export function analyze({ paragraphs, sections = [], formatted = false }, profil
   const report = { formatted, profile, paragraphCount: content.length, citationCount: 0, referenceCount: 0, findings: [] };
   if (!content.length) return report;
 
-  const referenceIndex = content.findIndex(paragraph => referenceLabels.test(paragraph.text.trim()));
-  const body = referenceIndex === -1 ? content : content.slice(0, referenceIndex);
+  const { index, heading, entries } = referenceSection(content);
+  const body = heading ? content.slice(0, index) : content;
   const citations = body.flatMap(findCitations);
   report.citationCount = citations.length;
 
@@ -225,11 +275,7 @@ export function analyze({ paragraphs, sections = [], formatted = false }, profil
       "citations", citation.paragraph, undefined, citation.excerpt);
   }
 
-  if (referenceIndex !== -1) {
-    const heading = content[referenceIndex];
-    const following = content.slice(referenceIndex + 1);
-    const nextSection = following.findIndex(paragraph => endOfReferences.test(paragraph.text.trim()));
-    const entries = nextSection === -1 ? following : following.slice(0, nextSection);
+  if (heading) {
     const label = heading.text.trim();
     if (label !== "References" && !(label === "Reference" && entries.length === 1)) {
       finding(report, "reference-heading", "fix", "Check the reference section label",
@@ -250,6 +296,6 @@ export function analyze({ paragraphs, sections = [], formatted = false }, profil
       "references");
   }
 
-  if (formatted) inspectLayout(report, content, excerptOnly ? [] : sections, content[referenceIndex]);
+  if (formatted) inspectLayout(report, content, excerptOnly ? [] : sections, heading);
   return report;
 }

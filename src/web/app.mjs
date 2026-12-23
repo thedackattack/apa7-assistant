@@ -1,6 +1,7 @@
-import { analyze, applyTextFixes, fixLabels, paragraphsFromText } from "../core/apa.mjs";
-import { applyDocxFixes, maxDocxBytes, parseDocx } from "../core/ooxml.mjs";
-import { applyWordFixes, canApplyWordFix, readWordDocument, selectWordParagraph } from "./word.mjs";
+import { analyze, applyTextFixes, fixLabels, insertTextReference, paragraphsFromText } from "../core/apa.mjs";
+import { addDocxReference, applyDocxFixes, maxDocxBytes, parseDocx } from "../core/ooxml.mjs";
+import { formatReference } from "../core/references.mjs";
+import { addWordReference, applyWordFixes, canApplyWordFix, readWordDocument, selectWordParagraph } from "./word.mjs";
 
 const mode = document.body.dataset.mode;
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), element => [element.id, element]));
@@ -34,6 +35,7 @@ let revisedText = false;
 let downloadUrl;
 let bulk = [];
 let busy = false;
+let wordReady = false;
 let shown = 0;
 const batchSize = 40;
 
@@ -61,6 +63,8 @@ function setBusy(value) {
   ui["apply-all"].disabled = value;
   ui["undo-fix"].disabled = value;
   ui["copy-text"].disabled = value;
+  ui["reference-fields"].disabled = value;
+  updateReferenceDestination();
   for (const button of ui.findings.querySelectorAll("button")) button.disabled = value;
 }
 
@@ -73,6 +77,7 @@ function invalidate() {
   revisedText = false;
   clearDownload();
   ui.report.hidden = true;
+  updateReferenceDestination();
   setStatus("");
 }
 
@@ -109,7 +114,10 @@ function updateReport(model, modelOrigin) {
   ui["review-count"].textContent = report.findings.filter(item => item.level === "review").length;
   ui["citation-count"].textContent = report.citationCount;
   const coverage = model.formatted ? (model.partial ? "Body formatting" : "Document formatting") : "Text checks";
-  ui.scope.textContent = coverage + " · " + report.referenceCount + " reference entries found";
+  ui.scope.textContent = coverage + " · " + report.referenceCount
+    + (report.referenceCount === 1 ? " reference entry found" : " reference entries found");
+  ui["reference-empty"].hidden = Boolean(report.referenceCount);
+  updateReferenceDestination();
   ui.checklist.replaceChildren(...[
     profileChecklist[report.profile],
     ...layoutChecklist,
@@ -204,6 +212,21 @@ function setDocxDownload() {
   ui["download-docx"].download = docx.name.replace(/\.docx$/iu, "-APA7.docx");
 }
 
+function showRevisedCopy(revised) {
+  previous = { docx, current };
+  docx = { ...docx, bytes: revised.bytes, revised: true };
+  setDocxDownload();
+  updateReport(revised.model, "file");
+}
+
+function showRevisedDraft(text) {
+  const paragraphs = paragraphsFromText(text);
+  previous = { text: ui.draft.value, revisedText };
+  ui.draft.value = text;
+  revisedText = true;
+  updateReport({ paragraphs }, "text");
+}
+
 function applyFixes(items) {
   return work(async () => {
     const message = items.length === 1 ? "Applied 1 fix." : "Applied " + items.length + " fixes.";
@@ -223,22 +246,93 @@ function applyFixes(items) {
       updateReport(updated, "word");
       setStatus(unresolved ? "Word still reports a selected issue. Review the updated results." : message + " Use Word’s Undo to reverse the edit.", unresolved);
     } else if (origin === "file") {
-      const revised = applyDocxFixes(docx.bytes, items);
-      previous = { docx, current };
-      docx = { ...docx, bytes: revised.bytes, revised: true };
-      setDocxDownload();
-      updateReport(revised.model, "file");
+      showRevisedCopy(applyDocxFixes(docx.bytes, items));
       setStatus(message + " Download the revised copy to save it.");
     } else {
-      const text = applyTextFixes(ui.draft.value, items);
-      previous = { text: ui.draft.value, revisedText };
-      ui.draft.value = text;
-      revisedText = true;
-      updateReport({ paragraphs: paragraphsFromText(text) }, "text");
+      showRevisedDraft(applyTextFixes(ui.draft.value, items));
       setStatus(message + " Copy the revised text when you’re ready.");
     }
   });
 }
+
+function updateReferenceDestination() {
+  ui["reference-submit"].textContent = mode === "word" ? "Add to Word"
+    : origin === "file" ? "Add to .docx copy" : "Add to draft";
+  ui["reference-submit"].disabled = busy || current?.readOnly || (mode === "word" && !wordReady);
+}
+
+function referenceFields() {
+  return Object.fromEntries(new FormData(ui["reference-form"]));
+}
+
+function updateReferencePreview() {
+  ui["reference-error"].textContent = "";
+  const preview = ui["reference-preview"];
+  try {
+    const reference = formatReference(referenceFields());
+    ui["reference-preview-text"].replaceChildren(...reference.segments.map(({ text, italic }) =>
+      italic ? element("em", text) : document.createTextNode(text)));
+    preview.hidden = false;
+  } catch {
+    preview.hidden = true;
+  }
+  ui["reference-copy"].disabled = preview.hidden;
+}
+
+function updateReferenceFields() {
+  const type = ui["reference-type"].value;
+  const webpage = type === "webpage";
+  ui["reference-journal-fields"].hidden = type !== "journal";
+  ui["reference-book-fields"].hidden = type !== "book";
+  ui["reference-date-label"].textContent = webpage ? "Publication date" : "Publication year";
+  ui["reference-date"].placeholder = webpage ? "2024 or 2024-03-18" : "2024";
+  ui["reference-source-label"].textContent = webpage ? "Website name (optional)"
+    : type === "book" ? "Publisher" : "Journal name";
+  ui["reference-source"].required = !webpage;
+  ui["reference-link-label"].textContent = webpage ? "Webpage URL" : "DOI or URL (optional)";
+  ui["reference-link"].required = webpage;
+  updateReferencePreview();
+}
+
+ui["reference-open"].addEventListener("click", () => {
+  ui["reference-builder"].open = true;
+  ui["reference-type"].focus();
+});
+ui["reference-type"].addEventListener("change", updateReferenceFields);
+ui["reference-form"].addEventListener("input", updateReferencePreview);
+ui["reference-copy"].addEventListener("click", () => work(async () => {
+  await navigator.clipboard.writeText(ui["reference-preview-text"].textContent);
+  setStatus("Reference copied.");
+}));
+ui["reference-form"].addEventListener("submit", event => {
+  event.preventDefault();
+  if (busy) return;
+  const fields = referenceFields();
+  void work(async () => {
+    try {
+      const reference = formatReference(fields);
+      if (mode === "word") {
+        await addWordReference(reference);
+        updateReport(await readWordDocument(), "word");
+      } else if (origin === "file") {
+        showRevisedCopy(addDocxReference(docx.bytes, reference));
+      } else {
+        showRevisedDraft(insertTextReference(ui.draft.value, reference));
+      }
+      setStatus(origin === "file" ? "Reference added. Download the revised copy to save it." : "Reference added.");
+      ui["reference-form"].reset();
+      ui["reference-type"].value = fields.type;
+    } catch (error) {
+      ui["reference-error"].textContent = error.message;
+      setStatus("");
+    }
+  }).then(() => {
+    if (!ui["reference-error"].textContent) {
+      updateReferenceFields();
+      ui["reference-authors"].focus();
+    }
+  });
+});
 
 ui["apply-all"].addEventListener("click", () => applyFixes(bulk));
 ui["undo-fix"].addEventListener("click", () => {
@@ -299,7 +393,9 @@ if (mode === "word") {
         setStatus("Open this add-in in a supported Microsoft Word client.", true);
         return;
       }
+      wordReady = true;
       ui.scan.disabled = false;
+      updateReferenceDestination();
     }).catch(() => setStatus("Word could not start the add-in. Reopen the task pane to retry.", true));
   } else {
     setStatus("Word’s add-in runtime did not load. Check your connection and reopen the task pane.", true);
@@ -361,3 +457,6 @@ if (mode === "word") {
     ui["input-help"].textContent = "Paste text for citation checks. Open a .docx (up to 25 MB) to check formatting too.";
   }
 }
+
+updateReferenceDestination();
+updateReferenceFields();

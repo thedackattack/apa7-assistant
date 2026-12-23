@@ -50,6 +50,22 @@ textarea {
 .primary:hover:not(:disabled) { background: #194632; }
 .upload { position: relative; display: inline-block; }
 .upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.reference-builder { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+.reference-builder summary { color: var(--green); font-weight: 600; cursor: pointer; }
+.reference-builder fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.reference-builder label { display: block; margin-top: 10px; font-size: .87rem; }
+.reference-builder input, .reference-builder textarea, .reference-builder select {
+  width: 100%; padding: 7px 8px; margin: 4px 0 0; font: inherit; color: inherit;
+  border: 1px solid var(--border); border-radius: 7px; background: #fafcf9;
+}
+.reference-builder .hint { margin: 3px 0; }
+.reference-builder .actions { margin-top: 10px; }
+.reference-journal-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+.reference-journal-fields label:last-child { grid-column: 1 / -1; }
+.reference-preview { margin-top: 10px; border-radius: 8px; padding: 8px; background: var(--canvas); }
+.reference-preview p { margin-top: 4px; line-height: 1.45; overflow-wrap: anywhere; }
+.reference-empty { margin-top: 10px; font-size: .87rem; line-height: 1.5; }
+.reference-empty button { margin-top: 4px; }
 .hint, .status { font-size: .84rem; color: var(--muted); line-height: 1.45; }
 .hint { margin-top: 10px; }
 .status:not(:empty) { margin-top: 9px; color: var(--green); font-weight: 600; }

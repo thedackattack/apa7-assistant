@@ -31,6 +31,12 @@ Open a document and find **APA 7 Assistant** on the **Home** ribbon or under **A
 
 For a first check, open **apa7-practice.docx** from the release. It contains a narrow margin, incorrect spacing, a plain reference heading, missing hanging indents, an older DOI format, and a citation/reference year mismatch. If Word provides only a body snapshot, the report prompts you to verify page margins manually.
 
+## Add a reference
+
+Open **Add a reference**, choose **Journal article**, **Book**, or **Webpage**, and enter the details from your source. Review the APA 7 preview, then add the entry or copy it. The formatter accepts individual or organization authors, a DOI or URL, and sources with no credited author or publication date.
+
+The checker creates a **References** section when needed and can add more entries to the same list. In Word and DOCX copies, new entries use italics where needed, double line spacing, and a half-inch hanging indent. In the browser, use **Copy revised text** or **Download revised .docx** to take the updated draft with you. [APA Style reference examples](https://apastyle.apa.org/style-grammar-guidelines/references/examples/)
+
 ## Run both from source
 
 Install Node.js 22.13 or newer, then run:
