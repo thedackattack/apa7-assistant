@@ -97,10 +97,10 @@ function finding(report, id, level, title, guidance, source, paragraph, fix, exc
   });
 }
 
-function suggestReplacement(item, paragraph, start, before, after) {
+function suggestReplacement(item, paragraph, start, before, after, fix = item.id) {
   const end = start + before.length;
   if (paragraph.format && !paragraph.editableText?.some(([first, last]) => start >= first && end <= last)) return;
-  item.fix = item.id;
+  item.fix = fix;
   item.replacement = { start, before, after };
 }
 
@@ -236,7 +236,7 @@ export function analyze({ paragraphs, sections = [], formatted = false }, profil
         "Use “References” as the section heading. “Reference” is also acceptable for a single entry.",
         "references", heading);
       if (entries.some(entry => datedEntry.test(entry.text.trim()))) {
-        suggestReplacement(report.findings.at(-1), heading, heading.text.indexOf(label), label, "References");
+        suggestReplacement(report.findings.at(-1), heading, heading.text.indexOf(label), label, "References", "reference-label");
       }
     }
     if (!entries.length && !excerptOnly) {
